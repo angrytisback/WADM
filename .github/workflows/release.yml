@@ -56,10 +56,13 @@ jobs:
         run: cross build --release --target ${{ matrix.target }}
 
       - name: Package release archive and checksum
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
         run: |
-          ARTIFACT_NAME="wadm-${{ github.ref_name }}-${{ matrix.target }}"
+          ARTIFACT_NAME="wadm-${REF_NAME}-${TARGET}"
           mkdir -p dist/pkg
-          cp target/${{ matrix.target }}/release/wadm dist/pkg/wadm
+          cp target/${TARGET}/release/wadm dist/pkg/wadm
           tar -czf "dist/${ARTIFACT_NAME}.tar.gz" -C dist/pkg wadm
           cd dist
           sha256sum "${ARTIFACT_NAME}.tar.gz" > "${ARTIFACT_NAME}.tar.gz.sha256"

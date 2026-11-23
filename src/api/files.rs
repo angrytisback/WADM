@@ -125,8 +125,25 @@ fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathB
         }
     }
 
-    // Protect WADM's own secret keys and auth configuration
-    if path_str_clean.ends_with(".wadm_jwt_secret") || path_str_clean.ends_with("wadm-auth.json") {
+    // Protect WADM's own secret keys, database files, and auth configuration
+    if let Some(file_name) = canonical.file_name().and_then(|n| n.to_str()) {
+        if file_name == "wadm.db"
+            || file_name.starts_with("wadm.db-")
+            || file_name == "wadm-ssl.json"
+            || file_name == "wadm-auth.json"
+            || file_name.starts_with(".wadm")
+            || file_name == "privkey.pem"
+        {
+            return Err("Access to WADM internal credentials is forbidden");
+        }
+    }
+    if path_str_clean.ends_with(".wadm_jwt_secret")
+        || path_str_clean.ends_with("wadm-auth.json")
+        || path_str_clean.ends_with("wadm.db")
+        || path_str_clean.ends_with("wadm.db-wal")
+        || path_str_clean.ends_with("wadm.db-shm")
+        || path_str_clean.ends_with("wadm-ssl.json")
+    {
         return Err("Access to WADM internal credentials is forbidden");
     }
 
@@ -599,6 +616,12 @@ mod tests {
         assert!(validate_and_sanitize_path("/", true).is_err());
         assert!(validate_and_sanitize_path(".wadm_jwt_secret", true).is_err());
         assert!(validate_and_sanitize_path("wadm-auth.json", true).is_err());
+        assert!(validate_and_sanitize_path("wadm.db", false).is_err());
+        assert!(validate_and_sanitize_path("data/wadm.db", false).is_err());
+        assert!(validate_and_sanitize_path("wadm.db-wal", false).is_err());
+        assert!(validate_and_sanitize_path("wadm.db-shm", false).is_err());
+        assert!(validate_and_sanitize_path("wadm-ssl.json", false).is_err());
+        assert!(validate_and_sanitize_path("privkey.pem", false).is_err());
     }
 
     #[test]

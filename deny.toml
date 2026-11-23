@@ -1,0 +1,67 @@
+# cargo-deny configuration for WADM
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "aarch64-unknown-linux-gnu" },
+]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+yanked = "deny"
+ignore = [
+    # Windows short names disclosure - not applicable to Linux production targets
+    { id = "RUSTSEC-2026-0443", reason = "Windows short name disclosure in actix-files; WADM is exclusively deployed on Linux" },
+    # Cookie nonce repeating in forked processes - WADM is multi-threaded, never forks
+    { id = "RUSTSEC-2026-0594", reason = "Private cookie nonces repeat in forked processes; WADM runs on multi-threaded Tokio runtime without process forking" },
+    # SQLite 3.46.1 bundled in rusqlite 0.32
+    { id = "RUSTSEC-2026-0459", reason = "SQLite advisory; internal trusted local database access with strict parameterized queries" },
+    # h2 0.3.27 empty DATA frame queued in actix-http
+    { id = "RUSTSEC-2026-0258", reason = "h2 0.3.27 empty DATA frame queued in actix-http dependency; low severity" },
+    # Unmaintained notices for stable ecosystem crates
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained advisory; stable and standard serde usage" },
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained advisory; stable PEM parser usage" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "OpenSSL",
+    "Zlib",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[[licenses.clarify]]
+crate = "ring"
+expression = "MIT AND ISC AND OpenSSL"
+license-files = [
+    { path = "LICENSE", hash = 0xbd0eed23 }
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
