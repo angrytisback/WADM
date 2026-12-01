@@ -16,6 +16,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 export PATH="$HOME/.cargo/bin:$PATH"
+export SQLX_OFFLINE=true
 
 TARGET="${1:-all}"
 OUTPUT_DIR="dist"
@@ -57,12 +58,12 @@ build_target() {
     HOST_TRIPLE="$(rustc -vV 2>/dev/null | grep '^host:' | cut -d' ' -f2 || echo "")"
 
     if [[ "$TRIPLE" == "$HOST_TRIPLE" ]]; then
-        cargo build --release --target "$TRIPLE"
+        cargo build --release -p wadm --target "$TRIPLE"
     elif command -v cross >/dev/null 2>&1; then
-        cross build --release --target "$TRIPLE"
+        cross build --release -p wadm --target "$TRIPLE"
     else
         log_info "Cross-compiler 'cross' not found in PATH; attempting cargo build..."
-        cargo build --release --target "$TRIPLE"
+        cargo build --release -p wadm --target "$TRIPLE"
     fi
 
     local BIN_SRC="target/${TRIPLE}/release/wadm"

@@ -1,5 +1,5 @@
 use crate::api::auth::{Claims, JWT_SECRET};
-use actix_web::{web, Error, HttpRequest, HttpResponse};
+use actix_web::{web, Error, HttpMessage, HttpRequest, HttpResponse};
 use actix_ws::AggregatedMessage;
 use futures_util::StreamExt;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
@@ -26,31 +26,39 @@ pub async fn ws_terminal(
 ) -> Result<HttpResponse, Error> {
     let client_ip = crate::auth::extract_client_ip(&req);
 
-    let token = match crate::auth::extract_token(&req) {
-        Some(t) if !t.is_empty() => t,
-        _ => return Ok(HttpResponse::Unauthorized().body("Missing token")),
-    };
+    let claims = if let Some(ext_claims) = req.extensions().get::<Claims>().cloned() {
+        ext_claims
+    } else {
+        let token = match crate::auth::extract_token(&req) {
+            Some(t) if !t.is_empty() => t,
+            _ => return Ok(HttpResponse::Unauthorized().body("Missing token")),
+        };
 
-    let validation = Validation::new(Algorithm::HS256);
-    let token_data = match decode::<Claims>(
-        &token,
-        &DecodingKey::from_secret(JWT_SECRET.as_slice()),
-        &validation,
-    ) {
-        Ok(c) => c,
-        Err(_) => return Ok(HttpResponse::Unauthorized().body("Invalid token")),
-    };
+        let validation = Validation::new(Algorithm::HS256);
+        let token_data = match decode::<Claims>(
+            &token,
+            &DecodingKey::from_secret(JWT_SECRET.as_slice()),
+            &validation,
+        ) {
+            Ok(c) => c,
+            Err(_) => return Ok(HttpResponse::Unauthorized().body("Invalid token")),
+        };
 
-    let claims = token_data.claims;
+        let claims = token_data.claims;
 
-    if let Some(user_db) = req.app_data::<web::Data<std::sync::Arc<crate::auth::UserDatabase>>>() {
-        let token_hash = crate::auth::hash_token(&token);
-        if user_db.is_token_revoked(&token_hash, &claims.sub, claims.iat) {
-            return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Token has been revoked"
-            })));
+        if let Some(user_db) =
+            req.app_data::<web::Data<std::sync::Arc<crate::auth::UserDatabase>>>()
+        {
+            let token_hash = crate::auth::hash_token(&token);
+            if user_db.is_token_revoked(&token_hash, &claims.sub, claims.iat) {
+                return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
+                    "error": "Token has been revoked"
+                })));
+            }
         }
-    }
+
+        claims
+    };
     if claims.role != crate::auth::UserRole::Admin {
         log::warn!(
             "Unauthorized terminal access attempt by user '{}' with role '{}'",

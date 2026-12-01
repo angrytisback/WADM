@@ -50,6 +50,48 @@ export function useAuth() {
     return context;
 }
 
+const KORGAN_BYPASS_EXACT = new Set([
+    '/api/v1',
+    '/health',
+    '/docs',
+    '/metrics',
+    '/openapi.json',
+]);
+
+const KORGAN_BYPASS_PREFIXES = [
+    '/api/v1/',
+    '/health/',
+    '/.well-known/',
+    '/docs/',
+    '/api-docs/',
+];
+
+function isKorganBypassUrl(urlString: string): boolean {
+    if (!urlString) return false;
+    try {
+        const parsed = new URL(urlString, window.location.origin);
+        if (parsed.origin !== window.location.origin) return false;
+        const p = parsed.pathname;
+        return KORGAN_BYPASS_EXACT.has(p) || KORGAN_BYPASS_PREFIXES.some((prefix) => p.startsWith(prefix));
+    } catch {
+        return false;
+    }
+}
+
+function isInternalOrRelativeUrl(urlString: string): boolean {
+    if (!urlString || urlString.trimStart().startsWith('//')) return false;
+    try {
+        const parsed = new URL(urlString, window.location.origin);
+        return (
+            parsed.origin !== 'null' &&
+            parsed.origin === window.location.origin &&
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+        );
+    } catch {
+        return false;
+    }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [token, setToken] = useState<string | null>(null);
@@ -87,13 +129,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    const checkStatus = useCallback(async () => {
+    const checkStatus = useCallback(async (): Promise<boolean> => {
         try {
             const res = await fetch('/api/auth/status', { credentials: 'include' });
             if (res.ok) {
                 const data = await res.json();
                 setSetupRequired(data.setup_required);
-                return true;
+                return !data.setup_required && !!data.has_session;
             }
         } catch (err) {
             console.error("Auth status check failed", err);
@@ -101,31 +143,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return false;
     }, []);
 
-    // Intercept fetch to automatically attach credentials: 'include' for relative/internal requests
+    // Intercept fetch to automatically attach credentials: 'include' for relative/internal WADM requests
     useEffect(() => {
         const originalFetch = window.fetch;
         window.fetch = async (...args) => {
             const [resource, config] = args;
-            const newConfig: RequestInit = { ...config };
+            const urlString =
+                typeof resource === 'string'
+                    ? resource
+                    : resource instanceof Request
+                      ? resource.url
+                      : resource instanceof URL
+                        ? resource.toString()
+                        : '';
 
-            const urlString = typeof resource === 'string' ? resource : resource instanceof Request ? resource.url : '';
-            const isInternalOrRelative = urlString.startsWith('/') || urlString.startsWith(window.location.origin);
+            if (isKorganBypassUrl(urlString)) {
+                return originalFetch(resource, config);
+            }
+
+            const newConfig: RequestInit = { ...config };
+            const isInternalOrRelative = isInternalOrRelativeUrl(urlString);
 
             if (isInternalOrRelative) {
                 newConfig.credentials = 'include';
                 const currentToken = tokenRef.current;
                 if (currentToken) {
-                    newConfig.headers = {
-                        ...newConfig.headers,
-                        'Authorization': `Bearer ${currentToken}`
-                    };
+                    const headers = new Headers(
+                        config?.headers ?? (resource instanceof Request ? resource.headers : undefined)
+                    );
+                    headers.set('Authorization', `Bearer ${currentToken}`);
+                    newConfig.headers = headers;
                 }
             }
 
             const response = await originalFetch(resource, newConfig);
 
             if (
+                isInternalOrRelative &&
                 response.status === 401 &&
+                !urlString.includes('/api/v1/') &&
                 !urlString.includes('/api/auth/login') &&
                 !urlString.includes('/api/auth/status') &&
                 !urlString.includes('/api/auth/me') &&
@@ -145,26 +201,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         let isMounted = true;
         const initAuth = async () => {
-            try {
-                const res = await fetch('/api/auth/me', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (isMounted) {
-                        setUserInfo({
-                            username: data.username,
-                            role: (data.role as UserRole) || 'viewer',
-                        });
-                        setIsAuthenticated(true);
-                        setIsLoading(false);
+            const hasSession = await checkStatus();
+            if (!isMounted) return;
+            if (hasSession) {
+                try {
+                    const res = await fetch('/api/auth/me', { credentials: 'include' });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (isMounted) {
+                            setUserInfo({
+                                username: data.username,
+                                role: (data.role as UserRole) || 'viewer',
+                            });
+                            setIsAuthenticated(true);
+                            setIsLoading(false);
+                        }
+                        return;
                     }
-                    return;
+                } catch {
+                    // Ignore network error on startup
                 }
-            } catch {
-                // Ignore network error on startup
             }
 
             if (isMounted) {
-                await checkStatus();
                 setIsAuthenticated(false);
                 setUserInfo(null);
                 setIsLoading(false);

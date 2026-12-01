@@ -1,33 +1,28 @@
-use actix_cors::Cors;
-use actix_web::{web, App, HttpResponse, HttpServer, Responder};
+use actix_web::{web, App, HttpResponse, HttpServer};
 use std::sync::Mutex;
 use sysinfo::{Networks, System};
 
-mod api;
-mod apps;
-mod audit;
-mod auth;
-mod cluster;
-mod drivers;
-mod middleware;
-mod plugins;
-mod proxy;
-mod ssl;
-use middleware::Auth;
-
-use api::auth::load_auth_store;
-use api::monitor::AppState;
-
-async fn health_check() -> impl Responder {
-    HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
-}
+use wadm::api::auth::load_auth_store;
+use wadm::api::monitor::AppState;
+use wadm::middleware::Auth;
+use wadm::{api, audit, auth, cluster, drivers, health_check, plugins, proxy, ssl};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    api::logs::init();
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let args: Vec<String> = std::env::args().collect();
+
+    if args.get(1).map(String::as_str) == Some("korgan") {
+        match wadm::korgan::cli::run_from_args(&args[1..]).await {
+            Ok(0) => return Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("fatal: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("WADM - Modern Linux Web Administration Panel");
@@ -35,6 +30,10 @@ async fn main() -> std::io::Result<()> {
         println!();
         println!("Usage:");
         println!("  wadm [OPTIONS]");
+        println!("  wadm korgan <COMMAND>");
+        println!();
+        println!("Commands:");
+        println!("  korgan                Manage Korgan IAM (status, bootstrap, audit, user)");
         println!();
         println!("Options:");
         println!("  --agent               Run in Cluster Node Agent mode (WebSocket tunnel)");
@@ -52,31 +51,50 @@ async fn main() -> std::io::Result<()> {
     }
 
     if args.iter().any(|a| a == "--agent" || a == "agent") {
+        api::logs::init();
         let mut hub_url = std::env::var("WADM_HUB_URL")
             .unwrap_or_else(|_| "ws://localhost:8168/api/cluster/tunnel".to_string());
         let mut token = std::env::var("WADM_AGENT_TOKEN").unwrap_or_default();
         let mut name = std::env::var("WADM_NODE_NAME").ok();
 
-        let mut i = 0;
+        let mut i = 1;
         while i < args.len() {
-            if args[i] == "--hub-url" && i + 1 < args.len() {
-                hub_url = args[i + 1].clone();
+            if args[i] == "--agent" || args[i] == "agent" {
                 i += 1;
+                continue;
+            } else if args[i] == "--hub-url" && i + 1 < args.len() {
+                hub_url = args[i + 1].clone();
+                i += 2;
+                continue;
             } else if args[i] == "--token" && i + 1 < args.len() {
                 token = args[i + 1].clone();
-                i += 1;
+                i += 2;
+                continue;
             } else if args[i] == "--name" && i + 1 < args.len() {
                 name = Some(args[i + 1].clone());
-                i += 1;
+                i += 2;
+                continue;
+            } else {
+                eprintln!("error: unexpected argument '{}'", args[i]);
+                std::process::exit(2);
             }
-            i += 1;
         }
 
         cluster::agent::run_agent(hub_url, token, name).await;
         return Ok(());
     }
 
-    let port = 8168;
+    if args.len() > 1 {
+        eprintln!(
+            "error: unexpected argument '{}'\n\nRun 'wadm --help' or 'wadm korgan --help' for usage.",
+            args[1]
+        );
+        std::process::exit(2);
+    }
+
+    api::logs::init();
+
+    let port = resolve_wadm_port_from(std::env::var("WADM_PORT").ok().as_deref());
     log::info!("Starting WADM server on port {}", port);
 
     log::info!("Serving embedded web UI assets (Single-Binary mode active)");
@@ -151,52 +169,23 @@ async fn main() -> std::io::Result<()> {
     let plugin_store = std::sync::Arc::new(plugins::PluginStore::new());
     let plugin_store_data = web::Data::new(plugin_store.clone());
 
-    let server = HttpServer::new(move || {
-        let allowed_origins = std::env::var("WADM_ALLOWED_ORIGINS").unwrap_or_default();
-        let allowed_list: Vec<String> = allowed_origins
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+    let korgan_runtime = wadm::korgan::KorganRuntime::start()
+        .await
+        .map_err(|e| std::io::Error::other(format!("Failed to initialize Korgan runtime: {e}")))?;
+    let korgan_state_data = web::Data::new(korgan_runtime.state());
+    let korgan_context_data = web::Data::new(korgan_runtime.context());
+    let korgan_bridge = wadm::korgan::KorganBridge::new(&korgan_runtime.state())
+        .map_err(|e| std::io::Error::other(format!("Failed to build Korgan HTTP router: {e}")))?;
+    let korgan_bridge_data = web::Data::new(korgan_bridge);
+    let korgan_cors_origins = korgan_runtime
+        .state()
+        .settings()
+        .server
+        .cors_allowed_origins
+        .clone();
 
-        let cors = if !allowed_list.is_empty() {
-            let mut c = Cors::default();
-            for origin in allowed_list {
-                c = c.allowed_origin(&origin);
-            }
-            c.allowed_methods(vec!["GET", "POST", "DELETE", "OPTIONS"])
-                .allowed_headers(vec![
-                    actix_web::http::header::AUTHORIZATION,
-                    actix_web::http::header::ACCEPT,
-                    actix_web::http::header::CONTENT_TYPE,
-                    actix_web::http::header::HeaderName::from_static("sec-websocket-protocol"),
-                ])
-                .supports_credentials()
-                .max_age(3600)
-        } else {
-            Cors::default()
-                .allowed_origin_fn(|origin, _req_head| {
-                    if let Ok(origin_str) = origin.to_str() {
-                        origin_str.starts_with("http://localhost")
-                            || origin_str.starts_with("https://localhost")
-                            || origin_str.starts_with("http://127.0.0.1")
-                            || origin_str.starts_with("https://127.0.0.1")
-                            || origin_str.contains(":8168")
-                            || origin_str.contains(":5173")
-                    } else {
-                        false
-                    }
-                })
-                .allowed_methods(vec!["GET", "POST", "DELETE", "OPTIONS"])
-                .allowed_headers(vec![
-                    actix_web::http::header::AUTHORIZATION,
-                    actix_web::http::header::ACCEPT,
-                    actix_web::http::header::CONTENT_TYPE,
-                    actix_web::http::header::HeaderName::from_static("sec-websocket-protocol"),
-                ])
-                .supports_credentials()
-                .max_age(3600)
-        };
+    let server = HttpServer::new(move || {
+        let cors = wadm::korgan::build_cors(Some(&korgan_cors_origins));
 
         App::new()
             .app_data(app_state.clone())
@@ -213,6 +202,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(ssl_db_data.clone())
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
+            .app_data(korgan_state_data.clone())
+            .app_data(korgan_context_data.clone())
+            .app_data(korgan_bridge_data.clone())
             .wrap(cors)
             .wrap(
                 actix_web::middleware::DefaultHeaders::new()
@@ -230,6 +222,7 @@ async fn main() -> std::io::Result<()> {
                 "/.well-known/acme-challenge/{token}",
                 web::get().to(api::ssl::acme_challenge_handler),
             )
+            .configure(wadm::korgan::bridge::configure_routes)
             .service(web::scope("/api").wrap(Auth).configure(api::config))
             .service(
                 web::resource(["/apps/{app_id}", "/apps/{app_id}/{tail:.*}"])
@@ -242,7 +235,7 @@ async fn main() -> std::io::Result<()> {
     let (cert_path, key_path) = ssl::get_cert_paths();
     let ssl_active = ssl_config.enabled && cert_path.exists() && key_path.exists();
 
-    if ssl_active {
+    let server_res = if ssl_active {
         match ssl::tls::build_server_config(&cert_path, &key_path) {
             Ok(tls_config) => {
                 log::info!(
@@ -307,10 +300,10 @@ async fn main() -> std::io::Result<()> {
                     });
                 }
 
-                server
-                    .bind_rustls_0_23(("0.0.0.0", ssl_config.https_port), tls_config)?
-                    .run()
-                    .await
+                match server.bind_rustls_0_23(("0.0.0.0", ssl_config.https_port), tls_config) {
+                    Ok(bound) => bound.run().await,
+                    Err(e) => Err(e),
+                }
             }
             Err(e) => {
                 log::error!(
@@ -318,11 +311,42 @@ async fn main() -> std::io::Result<()> {
                     e,
                     port
                 );
-                server.bind(("0.0.0.0", port))?.run().await
+                match server.bind(("0.0.0.0", port)) {
+                    Ok(bound) => bound.run().await,
+                    Err(e) => Err(e),
+                }
             }
         }
     } else {
         log::info!("Starting WADM in HTTP mode on port {}", port);
-        server.bind(("0.0.0.0", port))?.run().await
+        match server.bind(("0.0.0.0", port)) {
+            Ok(bound) => bound.run().await,
+            Err(e) => Err(e),
+        }
+    };
+
+    korgan_runtime.shutdown().await;
+    plugin_manager.shutdown_all().await;
+    server_res
+}
+
+fn resolve_wadm_port_from(raw: Option<&str>) -> u16 {
+    raw.and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(8168)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_wadm_port_from;
+
+    #[test]
+    fn wadm_port_defaults_to_8168_and_parses_valid_values() {
+        assert_eq!(resolve_wadm_port_from(None), 8168);
+        assert_eq!(resolve_wadm_port_from(Some("")), 8168);
+        assert_eq!(resolve_wadm_port_from(Some("0")), 8168);
+        assert_eq!(resolve_wadm_port_from(Some("not-a-port")), 8168);
+        assert_eq!(resolve_wadm_port_from(Some("9090")), 9090);
+        assert_eq!(resolve_wadm_port_from(Some(" 8170 ")), 8170);
     }
 }

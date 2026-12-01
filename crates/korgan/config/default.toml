@@ -1,0 +1,191 @@
+# =============================================================================
+# Korgan - default configuration
+#
+# This file is embedded into the binary at compile time and provides the base
+# layer. It is overridden (in order) by:
+#   1. an optional file whose path is given by `KORGAN_CONFIG_FILE`
+#   2. `.env` / process environment variables:
+#        KORGAN__<SECTION>__<KEY>   e.g. KORGAN__SERVER__PORT=9090
+#      plus the short aliases DATABASE_URL, REDIS_URL, MAIL_PROVIDER,
+#      HIBP_ENABLED and TOKEN_DELIVERY_MODE.
+#
+# SECRETS MUST NEVER BE COMMITTED HERE. The following keys have no default and
+# are REQUIRED from the environment:
+#   database.url, redis.url,
+#   crypto.ed25519_private_key_pem, crypto.aes_master_key
+# =============================================================================
+
+[server]
+host = "0.0.0.0"
+port = 8080
+# "development" | "production" - production enables stricter validation.
+environment = "development"
+# Externally reachable base URL, used to build links in e-mails.
+public_base_url = "http://localhost:8080"
+# Exact origins allowed by CORS (credentials are enabled, so no wildcards).
+cors_allowed_origins = ["http://localhost:3000"]
+request_body_limit_bytes = 1048576
+request_timeout_secs = 30
+# In-flight request cap; beyond it requests are shed with 503 + Retry-After.
+max_concurrent_requests = 4096
+shutdown_grace_secs = 30
+# Optional dedicated listener for /metrics (ip:port). When set, /metrics is no
+# longer served on the public listener. REQUIRED when environment = "production".
+# Example: "127.0.0.1:9100"
+# metrics_addr = "127.0.0.1:9100"
+# Optional trusted reverse-proxy header for client IP extraction (e.g.
+# "CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For"). Leave unset when exposed
+# directly to the internet so client-supplied headers are ignored.
+# trusted_proxy_header = "CF-Connecting-IP"
+# Optional CIDR allow-list of reverse proxies permitted to supply the trusted
+# proxy header (e.g. ["10.0.0.0/8", "172.16.0.0/12", "127.0.0.1/32"]).
+trusted_proxy_cidrs = []
+
+[telemetry]
+# "pretty" (local development) | "json" (production / log shippers)
+log_format = "pretty"
+# Used when RUST_LOG is not set.
+log_filter = "info,korgan=debug,tower_http=info,sqlx=warn"
+
+[database]
+# url = <required, secret>
+max_connections = 20
+min_connections = 2
+acquire_timeout_secs = 5
+idle_timeout_secs = 600
+# Apply the embedded SQL migrations at startup (safe with several replicas:
+# sqlx serializes them with a PostgreSQL advisory lock). Set to false when
+# migrations are applied by a separate release step.
+run_migrations = true
+# Server-side statement_timeout for every pooled connection (0 disables it).
+statement_timeout_secs = 15
+
+[redis]
+# url = <required, secret>
+pool_size = 16
+connect_timeout_secs = 5
+key_prefix = "korgan"
+
+[crypto]
+# Argon2id (OWASP ASVS 2.4.x minimums: >= 19 MiB, >= 2 iterations, >= 1 lane).
+argon2_memory_kib = 19456
+argon2_iterations = 2
+argon2_parallelism = 1
+# Maximum concurrent Argon2id operations to prevent CPU starvation and OOM.
+argon2_max_concurrency = 16
+# Identifier published as `kid` in the JWKS document and JWT header.
+ed25519_key_id = "korgan-key-1"
+# ed25519_private_key_pem = <required, secret, PKCS#8 PEM; "\n" escapes allowed>
+# Retired Ed25519 public verifying keys for zero-downtime JWKS key rotation.
+# Env format: JSON array [{"kid":"korgan-key-0","public_key_pem":"..."}] or
+# comma-separated kid=pem_or_base64 pairs.
+previous_ed25519_public_keys = []
+# aes_master_key = <required, secret, standard Base64 of exactly 32 bytes>
+
+[auth]
+issuer = "http://localhost:8080"
+audience = "korgan"
+# "dual" | "header_only" | "cookie_only"
+token_delivery_mode = "dual"
+access_token_ttl_secs = 900
+refresh_token_ttl_secs = 2592000
+email_verification_ttl_secs = 86400
+password_reset_ttl_secs = 3600
+mfa_challenge_ttl_secs = 300
+max_failed_login_attempts = 5
+lockout_duration_secs = 900
+password_history_depth = 5
+account_deletion_grace_days = 30
+
+[mail]
+# "console" | "smtp" | "resend" ("ses" is not yet implemented and will fail closed)
+provider = "console"
+from_address = "no-reply@korgan.local"
+from_name = "Korgan"
+# Application brand name used in e-mail templates and TOTP issuer.
+app_name = "Korgan"
+# Optional support contact e-mail displayed in transactional e-mails.
+# support_email = "support@example.com"
+# Default e-mail template locale: "en" | "tr"
+default_locale = "en"
+# Optional filesystem directory containing custom e-mail template overrides.
+# template_dir = "/etc/korgan/templates"
+
+[mail.smtp]
+host = "localhost"
+port = 1025
+# "none" | "starttls" | "tls"
+tls = "none"
+# username = "..."
+# password = "..."   (secret)
+
+[mail.resend]
+api_url = "https://api.resend.com"
+# api_key = "..."    (secret, required when provider = "resend")
+
+[mail.ses]
+# region = "eu-west-1"
+# access_key_id = "..."
+# secret_access_key = "..."   (secret)
+
+[hibp]
+# Have I Been Pwned k-Anonymity range API (NIST SP 800-63B Section 5.1.1.2).
+enabled = true
+api_url = "https://api.pwnedpasswords.com"
+timeout_secs = 3
+# When the HIBP service is unreachable: true = allow, false = reject.
+fail_open = true
+
+[workers]
+# Bounded in-memory queue shared by audit and e-mail events. When it is full,
+# events are dropped and counted in korgan_events_dropped_total.
+event_queue_capacity = 1024
+# Audit events are queued durably in the audit_outbox table and chained in
+# batches by the worker; these control the batch size and the polling delay.
+audit_outbox_batch_size = 200
+audit_outbox_poll_ms = 1000
+gc_interval_secs = 3600
+gc_batch_size = 500
+unverified_retention_secs = 604800
+shutdown_drain_secs = 10
+
+[rate_limit]
+enabled = true
+window_secs = 60
+global_max_requests = 600
+login_max_requests = 10
+register_max_requests = 5
+forgot_password_max_requests = 5
+mfa_max_requests = 10
+password_change_max_requests = 10
+password_reset_max_requests = 10
+# Only enable behind a trusted reverse proxy that sets X-Forwarded-For.
+trust_proxy_headers = false
+
+[oauth.google]
+enabled = false
+redirect_uri = "http://localhost:8080/api/v1/auth/oauth/google/callback"
+# client_id = "..."
+# client_secret = "..."
+
+[oauth.github]
+enabled = false
+redirect_uri = "http://localhost:8080/api/v1/auth/oauth/github/callback"
+# client_id = "..."
+# client_secret = "..."
+
+[oauth.apple]
+enabled = false
+redirect_uri = "http://localhost:8080/api/v1/auth/oauth/apple/callback"
+# client_id = "com.example.web"
+# team_id = "TEAMID1234"
+# key_id = "KEYID12345"
+# private_key_pem = "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+
+[webauthn]
+rp_id = "localhost"
+rp_origin = "http://localhost:8080"
+# Optional list of allowed WebAuthn origins (overrides rp_origin when non-empty).
+# All origins must belong to rp_id or one of its subdomains.
+allowed_origins = []
+

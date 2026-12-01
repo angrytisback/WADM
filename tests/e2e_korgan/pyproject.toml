@@ -1,0 +1,17 @@
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["-ra", "--strict-markers", "--tb=short"]
+markers = [
+    "tier1: Tier 1 feature coverage tests (F1-F17)",
+    "tier2: Tier 2 boundary, error, CSRF, StepUp, rate-limit, and lockout tests",
+    "tier3: Tier 3 cross-feature pairwise workflow tests",
+    "tier4: Tier 4 real-world API and Chromium Playwright E2E scenarios",
+    "browser: Tests that require Chromium Playwright",
+    "strict_rl: Tests that use an isolated strict rate-limit wadm instance",
+    "rust_suite: Tests that invoke cargo check/clippy/test",
+    "lifecycle: Tests that manage or restart dedicated wadm subprocesses",
+]

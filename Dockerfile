@@ -16,22 +16,33 @@ RUN npm run build
 # =============================================================================
 FROM rust:alpine AS backend-builder
 
-RUN apk add --no-cache build-base pkgconfig openssl-dev
+RUN apk add --no-cache build-base pkgconfig openssl-dev openssl-libs-static cmake perl
+
+ENV SQLX_OFFLINE=true \
+    OPENSSL_STATIC=true
 
 WORKDIR /app
 
 # Copy embedded frontend assets first (required by rust-embed at compile time)
 COPY --from=frontend-builder /app/web/dist ./web/dist
 
-# Pre-cache dependency compilation by building an empty manifest first
+# Pre-cache dependency compilation by building an empty workspace manifest first
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs && \
-    cargo build --release && \
-    rm -rf src
+COPY .cargo/ .cargo/
+COPY crates/korgan/Cargo.toml crates/korgan/Cargo.toml
+RUN mkdir -p src crates/korgan/src && \
+    echo "fn main() {}" > src/main.rs && \
+    touch src/lib.rs && \
+    echo "fn main() {}" > crates/korgan/src/main.rs && \
+    touch crates/korgan/src/lib.rs && \
+    cargo build --release -p wadm && \
+    rm -rf src crates/korgan/src
 
 # Build actual source code
 COPY src/ src/
-RUN touch src/main.rs && cargo build --release
+COPY crates/korgan/ crates/korgan/
+RUN touch src/main.rs src/lib.rs crates/korgan/src/main.rs crates/korgan/src/lib.rs && \
+    cargo build --release -p wadm
 
 # =============================================================================
 # Stage 3: Runtime Image

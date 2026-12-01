@@ -1,6 +1,6 @@
 # WADM Production Deployment
 # Run: docker compose up -d
-# Access: http://<host-ip>:8080
+# Access: http://<host-ip>:8168
 
 services:
   wadm:
@@ -8,7 +8,7 @@ services:
     container_name: wadm
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "8168:8168"
     volumes:
       # Docker socket: required for container management and App Store deployments
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -16,9 +16,10 @@ services:
       - /proc:/proc:ro
       - /sys:/sys:ro
       # Persistent WADM data: auth store, JWT secret, and app credential files
-      - wadm_data:/opt/wadm/data
+      - wadm_data:/var/lib/wadm
     environment:
       - RUST_LOG=info
+      - WADM_DATA_DIR=/var/lib/wadm
     # Do not run as root inside the container.
     # The image creates user/group wadm (uid=100, gid=101 on Alpine).
     user: "100:101"

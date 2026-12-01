@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/korgan"]
+resolver = "2"
+
 [package]
 name = "wadm"
 version = "0.98.0"
@@ -10,6 +14,7 @@ keywords = ["linux", "admin", "dashboard", "docker", "sysadmin"]
 categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
+korgan = { path = "crates/korgan" }
 actix-web = { version = "4", features = ["rustls-0_23"] }
 actix-cors = "0.7"
 serde = { version = "1.0", features = ["derive"] }
@@ -20,6 +25,7 @@ actix-files = "0.6.9"
 bollard = "0.19.4"
 futures-util = "0.3.31"
 tokio = { version = "1.48.0", features = ["full"] }
+tokio-util = "0.7"
 argon2 = "0.5"
 totp-rs = { version = "5.6", features = ["qr", "gen_secret"] }
 jsonwebtoken = "9.2"
@@ -45,6 +51,11 @@ tar = "0.4.46"
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2.0"
 tempfile = "3"
+axum = "0.8"
+bytes = "1"
+http = "1"
+tower = { version = "0.5", features = ["util"] }
+clap = { version = "4.6.7", features = ["derive"] }
 
 [profile.release]
 opt-level = 3

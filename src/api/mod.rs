@@ -54,6 +54,37 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.service(web::resource("/system/dns/flush").route(web::post().to(system::flush_dns)));
     cfg.service(web::resource("/system/speedtest").route(web::post().to(system::run_speedtest)));
 
+    // OS System Users & Groups (cPanel / System Management)
+    cfg.service(
+        web::resource("/system/users")
+            .route(web::get().to(system::list_system_users))
+            .route(web::post().to(system::create_system_user)),
+    );
+    cfg.service(
+        web::resource("/system/users/{username}")
+            .route(web::put().to(system::update_system_user))
+            .route(web::delete().to(system::delete_system_user)),
+    );
+    cfg.service(
+        web::resource("/system/groups")
+            .route(web::get().to(system::list_system_groups))
+            .route(web::post().to(system::create_system_group)),
+    );
+
+    // cPanel Management Suite: Cron, Hosts, Disks
+    cfg.service(
+        web::resource("/system/cron")
+            .route(web::get().to(system::list_cron_jobs))
+            .route(web::post().to(system::add_cron_job))
+            .route(web::delete().to(system::delete_cron_job)),
+    );
+    cfg.service(
+        web::resource("/system/hosts")
+            .route(web::get().to(system::get_hosts_file))
+            .route(web::post().to(system::update_hosts_file)),
+    );
+    cfg.service(web::resource("/system/disks").route(web::get().to(system::get_disk_partitions)));
+
     cfg.service(web::resource("/apps").route(web::get().to(apps::list_apps)));
     cfg.service(web::resource("/apps/install").route(web::post().to(apps::install_app)));
     cfg.service(
@@ -248,4 +279,6 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::resource("/cluster/nodes/{id}/command")
             .route(web::post().to(cluster::proxy_node_command)),
     );
+
+    cfg.configure(crate::korgan::admin_api::configure_routes);
 }

@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useId, useState } from 'react';
+import type { FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import AuthPortal from './korgan/AuthPortal';
 
 export default function Login() {
     const [password, setPassword] = useState('');
@@ -9,14 +11,10 @@ export default function Login() {
     const { addToast } = useToast();
     const [loading, setLoading] = useState(false);
 
+    const passwordId = useId();
+    const codeId = useId();
 
-
-    useEffect(() => {
-        
-        
-    }, []);
-
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         setLoading(true);
 
@@ -25,70 +23,94 @@ export default function Login() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ password, code })
+                body: JSON.stringify({ password, code }),
             });
 
             if (res.ok) {
                 const data = await res.json();
                 login(data.token, { username: data.username, role: data.role });
-                addToast("Login successful", "success");
+                addToast('Login successful', 'success');
             } else {
                 const err = await res.json();
-                addToast(typeof err === 'string' ? err : 'Login failed', "error");
+                addToast(typeof err === 'string' ? err : 'Login failed', 'error');
             }
         } catch {
-            addToast("Login error", "error"); 
+            addToast('Login error', 'error');
         } finally {
             setLoading(false);
         }
     };
 
-    return (
-        <div style={{
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            height: '100vh',
-            width: '100%',
-            flex: 1,
-            background: 'var(--bg-dark)'
-        }}>
-            <div className="glass-panel" style={{ width: '100%', maxWidth: '400px', padding: '3rem' }}>
-                <h2 style={{ textAlign: 'center', marginBottom: '2rem', fontSize: '1.8rem' }}>Welcome Back</h2>
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                    <div>
-                        <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Password</label>
-                        <input
-                            type="password"
-                            className="input-field"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}
-                            required
-                            placeholder="••••••••"
-                        />
-                    </div>
-                    <div>
-                        <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Authenticator Code</label>
-                        <input
-                            type="text"
-                            className="input-field"
-                            value={code}
-                            onChange={e => {
-                                const val = e.target.value.replace(/[^0-9]/g, '');
-                                if (val.length <= 6) setCode(val);
-                            }}
-                            placeholder="000 000"
-                            required
-                            maxLength={6}
-                            style={{ textAlign: 'center', letterSpacing: '0.2em', fontSize: '1.2rem' }}
-                        />
-                    </div>
+    const wadmLoginForm = (
+        <div>
+            <h2 style={{ textAlign: 'center', marginBottom: '1.5rem', fontSize: '1.55rem' }}>
+                WADM Admin Login
+            </h2>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div>
+                    <label
+                        htmlFor={passwordId}
+                        style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+                    >
+                        Password
+                    </label>
+                    <input
+                        id={passwordId}
+                        type="password"
+                        className="input-field"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        autoComplete="current-password"
+                        required
+                        placeholder="••••••••"
+                    />
+                </div>
+                <div>
+                    <label
+                        htmlFor={codeId}
+                        style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+                    >
+                        Authenticator Code
+                    </label>
+                    <input
+                        id={codeId}
+                        type="text"
+                        inputMode="numeric"
+                        className="input-field"
+                        value={code}
+                        onChange={(e) => {
+                            const val = e.target.value.replace(/[^0-9]/g, '');
+                            if (val.length <= 6) setCode(val);
+                        }}
+                        autoComplete="one-time-code"
+                        placeholder="000 000"
+                        required
+                        maxLength={6}
+                        style={{ textAlign: 'center', letterSpacing: '0.2em', fontSize: '1.2rem' }}
+                    />
+                </div>
 
-                    <button type="submit" className="btn-primary" disabled={loading} style={{ marginTop: '1rem', width: '100%' }}>
-                        {loading ? 'Verifying...' : 'Login'}
-                    </button>
-                </form>
-            </div>
+                <button type="submit" className="btn-primary" disabled={loading} style={{ marginTop: '0.5rem', width: '100%' }}>
+                    {loading ? 'Verifying...' : 'Login'}
+                </button>
+                <div
+                    style={{
+                        marginTop: '0.5rem',
+                        fontSize: '0.78rem',
+                        color: 'var(--text-secondary)',
+                        textAlign: 'center',
+                        lineHeight: 1.4,
+                        padding: '0.5rem',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        borderRadius: '6px',
+                        border: '1px solid rgba(255, 255, 255, 0.06)',
+                    }}
+                >
+                    ℹ️ <strong>Güvenlik Politikası:</strong> TOTP tek seferlik kurulur. 2FA veya şifre sıfırlanamaz; kurtarma erişimi bulunmamaktadır.
+                </div>
+            </form>
         </div>
     );
+
+    return <AuthPortal wadmLoginForm={wadmLoginForm} />;
 }

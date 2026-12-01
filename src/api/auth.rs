@@ -87,6 +87,12 @@ impl LoginRateLimiter {
     }
 }
 
+impl Default for LoginRateLimiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub static LOGIN_RATE_LIMITER: Lazy<LoginRateLimiter> = Lazy::new(LoginRateLimiter::new);
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -164,6 +170,7 @@ struct SetupInitResponse {
 #[derive(Serialize)]
 struct AuthStatus {
     setup_required: bool,
+    has_session: bool,
 }
 
 fn get_auth_file_path() -> std::path::PathBuf {
@@ -241,11 +248,17 @@ pub fn load_auth_store() -> Option<AuthStore> {
     }
 }
 
-pub async fn get_auth_status(data: web::Data<Mutex<Option<AuthStore>>>) -> impl Responder {
+pub async fn get_auth_status(
+    req: HttpRequest,
+    data: web::Data<Mutex<Option<AuthStore>>>,
+) -> impl Responder {
     let store = data.lock().unwrap_or_else(|e| e.into_inner());
+    let has_session = req.cookie("wadm_token").is_some()
+        || req.headers().contains_key("Authorization");
 
     HttpResponse::Ok().json(AuthStatus {
         setup_required: store.is_none(),
+        has_session,
     })
 }
 
@@ -869,5 +882,62 @@ mod tests {
         let body: serde_json::Value = test::read_body_json(resp).await;
         assert_eq!(body["username"], "dave");
         assert_eq!(body["role"], "operator");
+    }
+
+    #[actix_web::test]
+    async fn test_get_auth_status_reports_has_session_and_setup_required() {
+        use actix_web::test::{self, TestRequest};
+        use actix_web::App;
+
+        let empty_store: web::Data<Mutex<Option<AuthStore>>> = web::Data::new(Mutex::new(None));
+        let app_uninitialized = test::init_service(
+            App::new()
+                .app_data(empty_store.clone())
+                .service(web::resource("/status").route(web::get().to(get_auth_status))),
+        )
+        .await;
+
+        let req_anon = TestRequest::get().uri("/status").to_request();
+        let resp_anon = test::call_service(&app_uninitialized, req_anon).await;
+        assert_eq!(resp_anon.status(), actix_web::http::StatusCode::OK);
+        let body_anon: serde_json::Value = test::read_body_json(resp_anon).await;
+        assert_eq!(body_anon["setup_required"], true);
+        assert_eq!(body_anon["has_session"], false);
+
+        let configured_store = web::Data::new(Mutex::new(Some(AuthStore {
+            password_hash: "hash".to_string(),
+            totp_secret: "secret".to_string(),
+            setup_complete: true,
+        })));
+        let app_configured = test::init_service(
+            App::new()
+                .app_data(configured_store)
+                .service(web::resource("/status").route(web::get().to(get_auth_status))),
+        )
+        .await;
+
+        let req_no_session = TestRequest::get().uri("/status").to_request();
+        let resp_no_session = test::call_service(&app_configured, req_no_session).await;
+        let body_no_session: serde_json::Value = test::read_body_json(resp_no_session).await;
+        assert_eq!(body_no_session["setup_required"], false);
+        assert_eq!(body_no_session["has_session"], false);
+
+        let req_cookie = TestRequest::get()
+            .uri("/status")
+            .insert_header((actix_web::http::header::COOKIE, "wadm_token=dummy"))
+            .to_request();
+        let resp_cookie = test::call_service(&app_configured, req_cookie).await;
+        let body_cookie: serde_json::Value = test::read_body_json(resp_cookie).await;
+        assert_eq!(body_cookie["setup_required"], false);
+        assert_eq!(body_cookie["has_session"], true);
+
+        let req_bearer = TestRequest::get()
+            .uri("/status")
+            .insert_header((actix_web::http::header::AUTHORIZATION, "Bearer dummy"))
+            .to_request();
+        let resp_bearer = test::call_service(&app_configured, req_bearer).await;
+        let body_bearer: serde_json::Value = test::read_body_json(resp_bearer).await;
+        assert_eq!(body_bearer["setup_required"], false);
+        assert_eq!(body_bearer["has_session"], true);
     }
 }

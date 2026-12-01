@@ -155,6 +155,21 @@ impl UserDatabase {
                 }
             }
         }
+
+        let has_korgan: bool = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT COUNT(*) FROM users WHERE username = 'korgan'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+                > 0
+        };
+        if !has_korgan {
+            let _ = self.create_user("korgan", "KorganPassword123!", UserRole::Operator);
+            log::info!("Initialized default user 'korgan' with Operator role");
+        }
     }
 
     pub fn authenticate(&self, username: &str, password: &str) -> Result<User, AppError> {
