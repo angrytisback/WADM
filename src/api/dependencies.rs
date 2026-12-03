@@ -259,7 +259,7 @@ pub async fn install_dependency(
 
     // Determine package manager first
     let (pm, install_args_prefix) = if check_command("apt") {
-        ("apt", vec!["install", "-y"])
+        ("apt-get", vec!["install", "-y"])
     } else if check_command("pacman") {
         ("pacman", vec!["-S", "--noconfirm"])
     } else if check_command("dnf") {
@@ -270,6 +270,9 @@ pub async fn install_dependency(
 
     // Security & Distro Awareness: Map dependency to distro-specific package name and command check
     let (package_name, cmd_check) = match (name, pm) {
+        ("PCI Utilities", _) => ("pciutils", "lspci"),
+        ("Network Tools", "dnf") => ("iproute", "ss"),
+        ("Network Tools", _) => ("iproute2", "ss"),
         ("S.M.A.R.T. Tools", _) => ("smartmontools", "smartctl"),
         ("UFW Firewall", _) => ("ufw", "ufw"),
         ("Lm-Sensors", "pacman") => ("lm_sensors", "sensors"),
@@ -291,6 +294,31 @@ pub async fn install_dependency(
     // Execute
     // Note: This requires the user running WADM to have sudo NOPASSWD or be root.
     // If not root, we try sudo.
+    // A fresh Debian/Ubuntu image ships empty apt lists, so refresh the index first.
+    if pm == "apt-get" {
+        let refresh = Command::new("sudo")
+            .args(["-n", "apt-get", "update"])
+            .output();
+        let failure = match refresh {
+            Ok(o) if o.status.success() => None,
+            Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(err) = failure {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_DEPENDENCY_INSTALL",
+                Some(name),
+                &user.client_ip,
+                "FAILED",
+                Some(&format!("Package index refresh failed: {}", err)),
+            );
+            return HttpResponse::InternalServerError()
+                .json(format!("Package index refresh failed: {}", err));
+        }
+    }
+
     let output = Command::new("sudo")
         .arg("-n")
         .arg(pm)

@@ -355,9 +355,9 @@ pub async fn toggle_ssl(
                 "enabled": body.enabled,
                 "force_https": body.force_https,
                 "message": if body.enabled {
-                    "SSL enabled. Server is listening on HTTPS."
+                    "SSL enabled. Restart WADM to switch the panel to HTTPS."
                 } else {
-                    "SSL disabled. Server is running in HTTP mode."
+                    "SSL disabled. Restart WADM to switch the panel back to HTTP."
                 }
             }))
         }
