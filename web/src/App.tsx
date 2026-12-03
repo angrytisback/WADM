@@ -559,7 +559,7 @@ function MainContent() {
       </aside>
 
       <main className="main-content">
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
             <button type="button" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation" aria-expanded={mobileMenuOpen}>
               <FaBars />
@@ -631,10 +631,10 @@ function MainContent() {
                   type="button"
                   onClick={async () => {
                     const ok = await confirm({
-                      title: 'Sistemi Yeniden Başlat',
-                      message: 'Sunucuyu şimdi yeniden başlatmak istediğinize emin misiniz? Yeniden başlama süresince ekranda yükleme animasyonu gösterilecek ve sistem hazır olduğunda otomatik bağlanılacaktır.',
+                      title: 'Restart System',
+                      message: 'Are you sure you want to restart the server now? A loading overlay is shown while it restarts, and the panel reconnects automatically once the system is back.',
                       type: 'warning',
-                      confirmText: 'Yeniden Başlat'
+                      confirmText: 'Restart'
                     });
                     if (ok) {
                       try {
@@ -650,7 +650,7 @@ function MainContent() {
                     }
                   }}
                   className="glass-panel"
-                  title="Sistemi Yeniden Başlat"
+                  title="Restart System"
                   style={{
                     padding: '0.45rem 0.75rem',
                     fontSize: '0.8rem',
@@ -672,10 +672,10 @@ function MainContent() {
                   type="button"
                   onClick={async () => {
                     const ok = await confirm({
-                      title: 'Sistemi Kapat',
-                      message: 'Sunucuyu tamamen kapatmak istediğinize emin misiniz? Fiziksel erişim olmadan tekrar açılamaz.',
+                      title: 'Shut Down System',
+                      message: 'Are you sure you want to shut the server down completely? It cannot be powered back on without physical access.',
                       type: 'danger',
-                      confirmText: 'Sistemi Kapat'
+                      confirmText: 'Shut Down System'
                     });
                     if (ok) {
                       try {
@@ -691,7 +691,7 @@ function MainContent() {
                     }
                   }}
                   className="glass-panel"
-                  title="Sistemi Kapat"
+                  title="Shut Down System"
                   style={{
                     padding: '0.45rem 0.75rem',
                     fontSize: '0.8rem',
@@ -724,7 +724,7 @@ function MainContent() {
                 margin: '0 auto 1rem auto',
                 display: 'block'
               }} />
-              <span>Modül yükleniyor...</span>
+              <span>Loading module...</span>
             </div>
           }>
             {renderContent()}

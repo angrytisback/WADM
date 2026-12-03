@@ -117,6 +117,25 @@ fn require_cluster_role(
     })))
 }
 
+/// Build the agent tunnel URL. `WADM_PUBLIC_URL` (e.g. `https://wadm.example.com`) wins over
+/// the request's `Host`, which is wrong behind port mappings or an unconfigured proxy.
+fn hub_tunnel_url(public_url: Option<&str>, scheme: &str, host: &str) -> String {
+    if let Some(base) = public_url.map(|u| u.trim().trim_end_matches('/')) {
+        let ws = base
+            .strip_prefix("https://")
+            .map(|rest| format!("wss://{rest}"))
+            .or_else(|| {
+                base.strip_prefix("http://")
+                    .map(|rest| format!("ws://{rest}"))
+            });
+        if let Some(ws) = ws {
+            return format!("{ws}/api/cluster/tunnel");
+        }
+    }
+    let ws_scheme = if scheme == "https" { "wss" } else { "ws" };
+    format!("{ws_scheme}://{host}/api/cluster/tunnel")
+}
+
 pub async fn generate_join_token(
     user: crate::auth::AuthenticatedUser,
     req: HttpRequest,
@@ -153,13 +172,11 @@ pub async fn generate_join_token(
         Some("Generated 1-hour cluster agent join token"),
     );
 
-    let host = req.connection_info().host().to_string();
-    let scheme = if req.connection_info().scheme() == "https" {
-        "wss"
-    } else {
-        "ws"
-    };
-    let hub_url = format!("{}://{}/api/cluster/tunnel", scheme, host);
+    let hub_url = hub_tunnel_url(
+        std::env::var("WADM_PUBLIC_URL").ok().as_deref(),
+        req.connection_info().scheme(),
+        req.connection_info().host(),
+    );
     let command = format!("wadm --agent --hub-url {} --token {}", hub_url, token);
 
     HttpResponse::Ok().json(JoinTokenResponse {
@@ -495,6 +512,35 @@ mod tests {
         assert_eq!(
             resp.status(),
             actix_web::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+}
+
+#[cfg(test)]
+mod hub_url_tests {
+    use super::hub_tunnel_url;
+
+    #[test]
+    fn prefers_configured_public_url() {
+        assert_eq!(
+            hub_tunnel_url(Some("https://wadm.example.com/"), "http", "10.0.0.2:8168"),
+            "wss://wadm.example.com/api/cluster/tunnel"
+        );
+        assert_eq!(
+            hub_tunnel_url(Some("http://hub.lan:8168"), "https", "x"),
+            "ws://hub.lan:8168/api/cluster/tunnel"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_request_host() {
+        assert_eq!(
+            hub_tunnel_url(None, "https", "panel:8168"),
+            "wss://panel:8168/api/cluster/tunnel"
+        );
+        assert_eq!(
+            hub_tunnel_url(Some("not-a-url"), "http", "panel:8168"),
+            "ws://panel:8168/api/cluster/tunnel"
         );
     }
 }

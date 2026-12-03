@@ -2,10 +2,15 @@ import { useState } from 'react';
 import { useDependencies } from '../context/DependencyContext';
 import { FaExclamationTriangle, FaTimes } from 'react-icons/fa';
 
+const AUTO_SHOWN_KEY = 'wadm.dependencyWarning.autoShown';
+
 export function DependencyWarning() {
     const { report } = useDependencies();
     const [isOpen, setIsOpen] = useState(false);
-    const [hasShownAuto, setHasShownAuto] = useState(false);
+    // Auto-open once per browser session; a dismissal is remembered until the tab closes.
+    const [hasShownAuto, setHasShownAuto] = useState(
+        () => sessionStorage.getItem(AUTO_SHOWN_KEY) === '1'
+    );
 
     const missing = report?.dependencies.filter(d => !d.installed) || [];
     const critical = missing.some(d => !d.optional);
@@ -13,13 +18,14 @@ export function DependencyWarning() {
     if (missing.length > 0 && !hasShownAuto && !isOpen) {
         setIsOpen(true);
         setHasShownAuto(true);
+        sessionStorage.setItem(AUTO_SHOWN_KEY, '1');
     }
 
     if (!report) return null;
     if (missing.length === 0) return null;
 
     return (
-        <div style={{ position: 'fixed', bottom: '2rem', right: '2rem', zIndex: 1000 }}>
+        <div style={{ position: 'fixed', bottom: '2rem', right: '2rem', zIndex: 900 }}>
             {isOpen ? (
                 <div className="glass-panel" style={{ width: '300px', padding: '1.5rem', boxShadow: '0 10px 30px rgba(0,0,0,0.5)', border: critical ? '1px solid var(--danger)' : '1px solid var(--warning)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>

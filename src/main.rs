@@ -227,7 +227,17 @@ async fn main() -> std::io::Result<()> {
                 web::get().to(api::ssl::acme_challenge_handler),
             )
             .configure(wadm::korgan::bridge::configure_routes)
-            .service(web::scope("/api").wrap(Auth).configure(api::config))
+            .service(
+                web::scope("/api")
+                    .wrap(Auth)
+                    .configure(api::config)
+                    // Unknown API paths must not fall through to the SPA's index.html.
+                    .default_service(web::to(|| async {
+                        HttpResponse::NotFound().json(serde_json::json!({
+                            "error": "Not Found"
+                        }))
+                    })),
+            )
             .service(
                 web::resource(["/apps/{app_id}", "/apps/{app_id}/{tail:.*}"])
                     .route(web::route().to(proxy::proxy_subpath_handler)),

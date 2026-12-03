@@ -106,7 +106,7 @@ export default function Login() {
                         border: '1px solid rgba(255, 255, 255, 0.06)',
                     }}
                 >
-                    ℹ️ <strong>Güvenlik Politikası:</strong> TOTP tek seferlik kurulur. 2FA veya şifre sıfırlanamaz; kurtarma erişimi bulunmamaktadır.
+                    ℹ️ <strong>Security policy:</strong> TOTP is set up only once. 2FA and passwords cannot be reset, and there is no recovery access.
                 </div>
             </form>
         </div>
