@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   FaPlay,
@@ -289,11 +290,7 @@ export const AppStore: React.FC = () => {
                   </span>
                 )}
 
-                <img
-                  src={app.icon}
-                  alt={app.name}
-                  style={{ width: '64px', height: '64px', marginBottom: '1rem', objectFit: 'contain' }}
-                />
+                <AppIcon icon={app.icon} name={app.name} size={64} style={{ marginBottom: '1rem' }} />
                 <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
                   {app.name}
                 </h3>
@@ -489,11 +486,7 @@ export const AppStore: React.FC = () => {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <img
-                  src={installModalApp.icon}
-                  alt={installModalApp.name}
-                  style={{ width: '36px', height: '36px', objectFit: 'contain' }}
-                />
+                <AppIcon icon={installModalApp.icon} name={installModalApp.name} size={36} />
                 <div>
                   <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#f8fafc' }}>
                     Deploy {installModalApp.name}
