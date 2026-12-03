@@ -25,6 +25,9 @@ DEFAULT_PORT = 8168
 DEFAULT_BASE_URL = f"http://127.0.0.1:{DEFAULT_PORT}"
 LOCALHOST_BASE_URL = f"http://localhost:{DEFAULT_PORT}"
 
+# First-time setup requires a token; the harness fixes it so tests can complete setup.
+E2E_SETUP_TOKEN = os.environ.get("WADM_SETUP_TOKEN", "e2e-setup-token-0123456789")
+
 
 def resolve_wadm_binary() -> Path:
     """Resolve the compiled `wadm` binary from WADM_BIN or Cargo target dirs."""
@@ -93,6 +96,7 @@ def default_functional_env(
     env.update(
         {
             "WADM_DATA_DIR": str(data_dir),
+            "WADM_SETUP_TOKEN": E2E_SETUP_TOKEN,
             "WADM_PORT": str(port),
             "WADM_ALLOWED_ORIGINS": f"{base_url},{localhost_url}",
             "RUST_LOG": os.environ.get("RUST_LOG", "info,korgan=info,wadm=info"),

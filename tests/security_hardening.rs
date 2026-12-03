@@ -223,7 +223,10 @@ async fn setup_stays_closed_when_auth_store_is_missing_but_an_admin_exists() {
     )
     .await;
 
-    let init = TestRequest::post().uri("/api/auth/setup/init").to_request();
+    let init = TestRequest::post()
+        .uri("/api/auth/setup/init")
+        .insert_header(("X-Setup-Token", wadm::api::auth::setup_token()))
+        .to_request();
     assert_eq!(
         test::call_service(&app, init).await.status(),
         StatusCode::CONFLICT
@@ -231,6 +234,7 @@ async fn setup_stays_closed_when_auth_store_is_missing_but_an_admin_exists() {
 
     let confirm = TestRequest::post()
         .uri("/api/auth/setup/confirm")
+        .insert_header(("X-Setup-Token", wadm::api::auth::setup_token()))
         .set_json(
             json!({"password": "Attacker-Pass-1!", "secret": "JBSWY3DPEHPK3PXP", "code": "000000"}),
         )
@@ -258,11 +262,82 @@ async fn setup_still_works_on_a_genuinely_fresh_install() {
     )
     .await;
 
-    let init = TestRequest::post().uri("/api/auth/setup/init").to_request();
+    let init = TestRequest::post()
+        .uri("/api/auth/setup/init")
+        .insert_header(("X-Setup-Token", wadm::api::auth::setup_token()))
+        .to_request();
     assert_eq!(
         test::call_service(&app, init).await.status(),
         StatusCode::OK
     );
+}
+
+#[actix_web::test]
+async fn setup_requires_the_setup_token_and_rate_limits_guessing() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = Arc::new(UserDatabase::new(dir.path().join("fresh2.db")).expect("user db"));
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(Mutex::new(
+                None::<wadm::api::auth::AuthStore>,
+            )))
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+    // Dedicated TEST-NET-3 peer so the failure counters do not leak into other tests.
+    let peer: SocketAddr = "203.0.113.77:50000".parse().expect("valid socket addr");
+
+    // No header at all.
+    let missing = TestRequest::post()
+        .uri("/api/auth/setup/init")
+        .peer_addr(peer)
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, missing).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Wrong tokens are rejected and eventually rate limited (the first failure above
+    // already counted).
+    let mut statuses = Vec::new();
+    for i in 0..6 {
+        let wrong = TestRequest::post()
+            .uri("/api/auth/setup/init")
+            .peer_addr(peer)
+            .insert_header(("X-Setup-Token", format!("guess-{i}")))
+            .to_request();
+        statuses.push(test::call_service(&app, wrong).await.status());
+    }
+    assert_eq!(statuses[0], StatusCode::FORBIDDEN);
+    assert_eq!(
+        *statuses.last().unwrap(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "token guessing must be rate limited, got {statuses:?}"
+    );
+
+    // Even the right token cannot be used from a peer that is currently locked out.
+    let locked = TestRequest::post()
+        .uri("/api/auth/setup/init")
+        .peer_addr(peer)
+        .insert_header(("X-Setup-Token", wadm::api::auth::setup_token()))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, locked).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    // A different client with the right token gets through.
+    let other: SocketAddr = "203.0.113.78:50000".parse().expect("valid socket addr");
+    let ok = TestRequest::post()
+        .uri("/api/auth/setup/init")
+        .peer_addr(other)
+        .insert_header(("X-Setup-Token", wadm::api::auth::setup_token()))
+        .to_request();
+    assert_eq!(test::call_service(&app, ok).await.status(), StatusCode::OK);
 }
 
 #[test]

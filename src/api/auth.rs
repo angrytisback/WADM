@@ -302,6 +302,97 @@ pub async fn get_auth_status(
     })
 }
 
+/// Name of the file (inside the data dir) that carries the first-time setup token.
+const SETUP_TOKEN_FILE: &str = ".wadm_setup_token";
+
+/// Shortest operator-supplied `WADM_SETUP_TOKEN` that is accepted.
+const MIN_SETUP_TOKEN_LEN: usize = 16;
+
+static SETUP_TOKEN: Lazy<String> = Lazy::new(|| {
+    if let Ok(configured) = std::env::var("WADM_SETUP_TOKEN") {
+        let configured = configured.trim().to_string();
+        if configured.len() >= MIN_SETUP_TOKEN_LEN {
+            return configured;
+        }
+        log::warn!(
+            "Ignoring WADM_SETUP_TOKEN: it must be at least {} characters long",
+            MIN_SETUP_TOKEN_LEN
+        );
+    }
+    use rand::rngs::OsRng;
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+});
+
+/// The token that must accompany first-time setup requests (`X-Setup-Token`).
+pub fn setup_token() -> &'static str {
+    SETUP_TOKEN.as_str()
+}
+
+/// Makes the setup token available to whoever controls the host: logged once at
+/// startup and written to `<data dir>/.wadm_setup_token` (mode 0600). Call only while
+/// first-time setup is still pending.
+pub fn announce_setup_token() {
+    log::warn!(
+        "First-time setup is pending. Setup token: {}",
+        setup_token()
+    );
+    log::warn!(
+        "Enter it in the setup wizard. It is also stored in {:?} (docker: `docker logs <container>`).",
+        get_data_dir().join(SETUP_TOKEN_FILE)
+    );
+    let path = get_data_dir().join(SETUP_TOKEN_FILE);
+    if fs::write(&path, setup_token()).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+fn remove_setup_token_file() {
+    let _ = fs::remove_file(get_data_dir().join(SETUP_TOKEN_FILE));
+}
+
+/// Length-independent, data-independent equality check for secrets.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
+/// Verifies the `X-Setup-Token` header. Returns the response to send when the caller
+/// must be turned away. Wrong tokens count against the login rate limiter so the
+/// token cannot be brute-forced.
+fn check_setup_token(req: &HttpRequest) -> Option<HttpResponse> {
+    let client_ip = crate::auth::extract_client_ip(req);
+    if LOGIN_RATE_LIMITER.is_rate_limited(&client_ip, "setup") {
+        return Some(
+            HttpResponse::TooManyRequests().json("Too many setup attempts. Please wait 1 minute."),
+        );
+    }
+    let supplied = req
+        .headers()
+        .get("X-Setup-Token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    if constant_time_eq(supplied.as_bytes(), setup_token().as_bytes()) {
+        return None;
+    }
+    LOGIN_RATE_LIMITER.record_failure(&client_ip, "setup");
+    Some(HttpResponse::Forbidden().json(
+        "Invalid or missing setup token. Find it in the server log or in .wadm_setup_token inside the data directory.",
+    ))
+}
+
 /// Setup endpoints are unauthenticated by design, so they must never open up again
 /// just because the auth file went missing or unreadable while an administrator still
 /// exists. Fails closed when the user database cannot be queried.
@@ -320,12 +411,16 @@ const SETUP_BLOCKED_MESSAGE: &str =
      Restore wadm-auth.json from a backup instead of running first-time setup.";
 
 pub async fn init_setup(
+    req: HttpRequest,
     data: web::Data<Mutex<Option<AuthStore>>>,
     user_db: web::Data<std::sync::Arc<crate::auth::UserDatabase>>,
 ) -> impl Responder {
     let store_guard = data.lock().unwrap_or_else(|e| e.into_inner());
     if store_guard.is_some() {
         return HttpResponse::BadRequest().json("Setup already complete");
+    }
+    if let Some(rejection) = check_setup_token(&req) {
+        return rejection;
     }
     if setup_blocked_by_existing_admin(&user_db) {
         log::error!("Refused first-time setup: {}", SETUP_BLOCKED_MESSAGE);
@@ -381,6 +476,9 @@ pub async fn confirm_setup(
 
     if store_guard.is_some() {
         return HttpResponse::BadRequest().json("Setup already complete");
+    }
+    if let Some(rejection) = check_setup_token(&req) {
+        return rejection;
     }
     if setup_blocked_by_existing_admin(&user_db) {
         log::error!("Refused first-time setup: {}", SETUP_BLOCKED_MESSAGE);
@@ -461,6 +559,7 @@ pub async fn confirm_setup(
     }
 
     *store_guard = Some(new_store);
+    remove_setup_token_file();
 
     let _ = user_db.create_user("admin", &body.password, UserRole::Admin);
     audit.log(
@@ -846,6 +945,21 @@ mod tests {
         assert!(limiter.is_rate_limited(ip, "never-seen-before"));
         limiter.reset_ip(ip);
         assert!(!limiter.is_rate_limited(ip, "never-seen-before"));
+    }
+
+    #[test]
+    fn test_constant_time_eq() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"x"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn test_generated_setup_token_is_long_enough() {
+        // WADM_SETUP_TOKEN is not set under `cargo test`, so this is the random one.
+        assert!(setup_token().len() >= MIN_SETUP_TOKEN_LEN);
     }
 
     #[test]

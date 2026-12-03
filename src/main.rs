@@ -157,7 +157,11 @@ async fn main() -> std::io::Result<()> {
 
     cluster::hub::start_heartbeat_auditor(cluster_manager, cluster_db);
 
-    let auth_store = web::Data::new(Mutex::new(load_auth_store()));
+    let loaded_auth_store = load_auth_store();
+    if loaded_auth_store.is_none() {
+        wadm::api::auth::announce_setup_token();
+    }
+    let auth_store = web::Data::new(Mutex::new(loaded_auth_store));
 
     let app_config = web::Data::new(Mutex::new(api::config::load_config()));
 

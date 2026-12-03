@@ -213,6 +213,8 @@ cargo build --release
 
 The panel will bind to `0.0.0.0:8168` by default. On first launch, navigate to `http://<server-ip>:8168` to complete initial administrator account creation and 2FA enrollment.
 
+First-time setup is protected by a one-time **setup token** so that nobody who merely reaches the port can claim the panel. WADM prints it to its log at startup and stores it in `<data dir>/.wadm_setup_token` (mode `0600`); the wizard asks for it first. With Docker use `docker logs wadm | grep "Setup token"`. Set `WADM_SETUP_TOKEN` (at least 16 characters) to choose it yourself for automated installs. The file is removed once setup completes.
+
 ---
 
 ## Security Model

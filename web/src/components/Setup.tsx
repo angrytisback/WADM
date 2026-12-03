@@ -22,6 +22,7 @@ export default function Setup() {
     const [code, setCode] = useState('');
     const [qr, setQr] = useState('');
     const [secret, setSecret] = useState('');
+    const [setupToken, setSetupToken] = useState('');
     const { login } = useAuth();
     const { addToast } = useToast();
     const [loading, setLoading] = useState(false);
@@ -34,15 +35,36 @@ export default function Setup() {
     const [logs, setLogs] = useState<string[]>([]);
     const logsEndRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        fetch('/api/auth/setup/init', { method: 'POST' })
-            .then(res => res.json())
-            .then(data => {
+    // The setup token (printed in the server log / .wadm_setup_token) proves the caller
+    // controls the host, so 2FA enrolment starts only after it has been entered.
+    const startTwoFactor = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!password || !setupToken.trim()) return;
+        setLoading(true);
+        try {
+            const res = await fetch('/api/auth/setup/init', {
+                method: 'POST',
+                headers: { 'X-Setup-Token': setupToken.trim() }
+            });
+            if (res.ok) {
+                const data = await res.json();
                 setQr(data.qr);
                 setSecret(data.secret);
-            })
-            .catch(err => console.error(err));
-    }, []);
+                setStep(2);
+            } else {
+                let message = 'Setup could not be started';
+                try {
+                    const body = await res.json();
+                    if (typeof body === 'string') message = body;
+                } catch { /* keep default message */ }
+                addToast(message, 'error');
+            }
+        } catch {
+            addToast('Setup initiation failed', 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
 
     useEffect(() => {
         if (logsEndRef.current) {
@@ -81,7 +103,7 @@ export default function Setup() {
         try {
             const res = await fetch('/api/auth/setup/confirm', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Setup-Token': setupToken.trim() },
                 body: JSON.stringify({ password, code, secret })
             });
 
@@ -202,10 +224,26 @@ export default function Setup() {
                 </div>
 
                 {step === 1 && (
-                    <form onSubmit={(e) => { e.preventDefault(); if (password) setStep(2); }} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                    <form onSubmit={startTwoFactor} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                         <p style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
                             Secure your admin account with a strong password.
                         </p>
+                        <div>
+                            <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Setup Token</label>
+                            <input
+                                type="text"
+                                className="input-field"
+                                value={setupToken}
+                                onChange={e => setSetupToken(e.target.value)}
+                                required
+                                autoComplete="off"
+                                spellCheck={false}
+                                placeholder="Setup token from the server log"
+                            />
+                            <p style={{ marginTop: '0.4rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                Printed at startup (<code>docker logs &lt;container&gt;</code>) and stored in <code>.wadm_setup_token</code> in the data directory.
+                            </p>
+                        </div>
                         <div>
                             <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Set Admin Password</label>
                             <div style={{ position: 'relative' }}>
@@ -221,7 +259,7 @@ export default function Setup() {
                                 {/* Optional: Add our own lock icon if desired, or just keep padding for browser icon */}
                             </div>
                         </div>
-                        <button type="submit" className="btn-primary" style={{ width: '100%' }}>Next: Setup 2FA</button>
+                        <button type="submit" className="btn-primary" style={{ width: '100%' }} disabled={loading}>Next: Setup 2FA</button>
                     </form>
                 )}
 

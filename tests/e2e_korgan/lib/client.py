@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from .server import WadmServer
+from .server import E2E_SETUP_TOKEN, WadmServer
 from .totp import generate_totp
 
 
@@ -219,11 +219,20 @@ class WadmClient:
     def close(self) -> None:
         self._http.close()
 
-    def request(self, method: str, path: str, *, json: Any = None, params: dict[str, Any] | None = None, use_auth: bool = True) -> httpx.Response:
-        headers: dict[str, str] = {}
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        use_auth: bool = True,
+    ) -> httpx.Response:
+        req_headers: dict[str, str] = dict(headers or {})
         if use_auth and self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        return self._http.request(method, path, json=json, params=params, headers=headers)
+            req_headers["Authorization"] = f"Bearer {self.token}"
+        return self._http.request(method, path, json=json, params=params, headers=req_headers)
 
     def ensure_admin_session(
         self,
@@ -236,7 +245,10 @@ class WadmClient:
         status = self.request("GET", "/api/auth/status", use_auth=False)
         assert status.status_code == 200, f"/api/auth/status failed: {status.status_code} {status.text}"
         if status.json().get("setup_required"):
-            init_resp = self.request("POST", "/api/auth/setup/init", use_auth=False)
+            setup_headers = {"X-Setup-Token": E2E_SETUP_TOKEN}
+            init_resp = self.request(
+                "POST", "/api/auth/setup/init", headers=setup_headers, use_auth=False
+            )
             assert init_resp.status_code == 200, f"setup/init failed: {init_resp.status_code} {init_resp.text}"
             secret = init_resp.json()["secret"]
             # WADM uses SHA256 TOTP (with SHA1 fallback)
@@ -245,6 +257,7 @@ class WadmClient:
                 "POST",
                 "/api/auth/setup/confirm",
                 json={"password": password, "code": code, "secret": secret},
+                headers=setup_headers,
                 use_auth=False,
             )
             assert confirm_resp.status_code == 200, (
