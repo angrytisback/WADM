@@ -31,6 +31,15 @@ export function DependencyModal() {
         }
     }, [report, loading]);
 
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isOpen]);
+
     const handleDismiss = () => {
         localStorage.setItem('dependency_modal_dismissed', 'true');
         setIsOpen(false);
@@ -71,13 +80,29 @@ export function DependencyModal() {
             zIndex: 2000,
             backdropFilter: 'blur(5px)'
         }}>
-            <div className="glass-panel" style={{ width: '500px', maxWidth: '90%', padding: '2rem', maxHeight: '80vh', overflowY: 'auto' }}>
-                <h2 style={{ marginTop: 0, color: 'var(--text-primary)', textAlign: 'center' }}>Available System Updates</h2>
+            <div
+                className="glass-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="dependency-modal-title"
+                style={{ width: '500px', maxWidth: '90%', padding: '2rem', maxHeight: '80vh', display: 'flex', flexDirection: 'column', position: 'relative' }}
+            >
+                <button
+                    type="button"
+                    className="btn-text"
+                    onClick={() => setIsOpen(false)}
+                    aria-label="Close"
+                    title="Close (shown again next time)"
+                    style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--text-secondary)', fontSize: '1.4rem', lineHeight: 1 }}
+                >
+                    &times;
+                </button>
+                <h2 id="dependency-modal-title" style={{ marginTop: 0, color: 'var(--text-primary)', textAlign: 'center' }}>Available System Updates</h2>
                 <p style={{ color: 'var(--text-secondary)', textAlign: 'center', marginBottom: '2rem' }}>
                     The following system components are missing and required for full functionality.
                 </p>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', overflowY: 'auto', minHeight: 0 }}>
                     {missing.map((dep, idx) => (
                         <div key={idx} style={{
                             padding: '1.2rem',
@@ -130,7 +155,7 @@ export function DependencyModal() {
                     ))}
                 </div>
 
-                <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'center' }}>
+                <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
                     <button className="btn-text" onClick={handleDismiss} style={{ color: 'var(--text-secondary)' }}>
                         Dismiss (Don't show again)
                     </button>
