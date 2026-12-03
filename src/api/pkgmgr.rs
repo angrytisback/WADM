@@ -248,6 +248,24 @@ pub async fn upgrade_package(
     }
 }
 
+/// Refresh the package index before an install so a fresh image (empty apt lists) can
+/// resolve the package. Returns the failure text when the refresh fails.
+pub async fn refresh_package_index(
+    pm: &dyn crate::drivers::package::PackageManagerDriver,
+) -> Result<(), String> {
+    let Some((cmd, args)) = pm.build_refresh_command() else {
+        return Ok(());
+    };
+    match Command::new(&cmd).args(&args).output().await {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(format!(
+            "Package index refresh failed: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        )),
+        Err(e) => Err(format!("Package index refresh failed: {}", e)),
+    }
+}
+
 pub async fn install_package(
     user: crate::auth::AuthenticatedUser,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
@@ -271,6 +289,20 @@ pub async fn install_package(
         return HttpResponse::BadRequest().json(ErrorResponse {
             error: "Invalid package name".to_string(),
         });
+    }
+
+    if let Err(msg) = refresh_package_index(registry.package_manager.as_ref()).await {
+        log::error!("{}", msg);
+        audit.log(
+            &user.username,
+            user.role.as_str(),
+            "PACKAGE_INSTALL",
+            Some(&body.name),
+            &user.client_ip,
+            "FAILED",
+            Some(&msg),
+        );
+        return HttpResponse::InternalServerError().json(ErrorResponse { error: msg });
     }
 
     let (cmd, args) = registry.package_manager.build_install_command(&body.name);

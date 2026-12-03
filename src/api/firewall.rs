@@ -39,6 +39,21 @@ pub async fn install_ufw(
         }));
     }
 
+    if let Err(msg) =
+        crate::api::pkgmgr::refresh_package_index(registry.package_manager.as_ref()).await
+    {
+        audit.log(
+            &user.username,
+            user.role.as_str(),
+            "FIREWALL_INSTALL",
+            Some("ufw"),
+            &user.client_ip,
+            "FAILED",
+            Some(&msg),
+        );
+        return HttpResponse::InternalServerError().json(msg);
+    }
+
     let (cmd, args) = registry.package_manager.build_install_command("ufw");
     let output = Command::new(&cmd).args(&args).output().await;
 

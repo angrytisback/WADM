@@ -26,6 +26,11 @@ pub trait PackageManagerDriver: Send + Sync {
     async fn list_installed(&self) -> Result<Vec<PackageUpdate>, AppError>;
     fn build_upgrade_command(&self) -> (String, Vec<String>);
     fn build_install_command(&self, pkg: &str) -> (String, Vec<String>);
+    /// Command that refreshes the package index before an install (e.g. `apt-get update`).
+    /// `None` for managers whose install command already syncs metadata.
+    fn build_refresh_command(&self) -> Option<(String, Vec<String>)> {
+        None
+    }
     fn build_remove_command(&self, pkg: &str, purge: bool) -> (String, Vec<String>);
     async fn remove_dry_run(&self, pkg: &str) -> Result<String, AppError>;
     fn is_available(&self) -> bool;
@@ -132,6 +137,17 @@ impl PackageManagerDriver for AptDriver {
                 "-y".to_string(),
             ],
         )
+    }
+
+    fn build_refresh_command(&self) -> Option<(String, Vec<String>)> {
+        Some((
+            "sudo".to_string(),
+            vec![
+                "-n".to_string(),
+                "apt-get".to_string(),
+                "update".to_string(),
+            ],
+        ))
     }
 
     fn build_install_command(&self, pkg: &str) -> (String, Vec<String>) {
@@ -502,6 +518,11 @@ mod tests {
         let (cmd, args) = apt.build_install_command("curl");
         assert_eq!(cmd, "sudo");
         assert_eq!(args, vec!["-n", "apt-get", "install", "-y", "curl"]);
+        let (rcmd, rargs) = apt
+            .build_refresh_command()
+            .expect("apt refreshes its index");
+        assert_eq!(rcmd, "sudo");
+        assert_eq!(rargs, vec!["-n", "apt-get", "update"]);
 
         let (cmd, args) = apt.build_remove_command("curl", true);
         assert_eq!(cmd, "sudo");
