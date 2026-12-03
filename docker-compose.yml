@@ -10,7 +10,9 @@ services:
     ports:
       - "8168:8168"
     volumes:
-      # Docker socket: required for container management and App Store deployments
+      # Docker socket: required for container management and App Store deployments.
+      # NOTE: `:ro` does not limit the Docker API; whoever reaches this socket is root on
+      # the host. Keep the panel behind TLS and restrict who may hold Operator/Admin.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Kernel interfaces: required for system metrics (procfs / sysfs)
       - /proc:/proc:ro
@@ -21,7 +23,7 @@ services:
       - RUST_LOG=info
       - WADM_DATA_DIR=/var/lib/wadm
     # Do not run as root inside the container.
-    # The image creates user/group wadm (uid=100, gid=101 on Alpine).
+    # The image creates user/group wadm (uid=100, gid=101, Debian-slim).
     user: "100:101"
     security_opt:
       - no-new-privileges:true
