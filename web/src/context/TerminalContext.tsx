@@ -24,6 +24,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     const fitRef = useRef<FitAddon | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimeoutRef = useRef<number | null>(null);
+    const failedAttemptsRef = useRef(0);
 
     useEffect(() => {
         tokenRef.current = token;
@@ -46,8 +47,11 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         const currentToken = tokenRef.current;
         const ws = currentToken ? new WebSocket(wsUrl, currentToken) : new WebSocket(wsUrl);
         wsRef.current = ws;
+        let opened = false;
 
         ws.onopen = () => {
+            opened = true;
+            failedAttemptsRef.current = 0;
             setStatus('connected');
             if (xtermRef.current) {
                 xtermRef.current.writeln('\x1b[32m--- Connected to WADM Terminal ---\x1b[0m');
@@ -73,19 +77,47 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             }
         };
 
+        const MAX_FAILED_ATTEMPTS = 5;
+        const giveUp = (message: string, state: 'forbidden' | 'disconnected') => {
+            setStatus(state);
+            if (xtermRef.current) xtermRef.current.writeln(`\r\n\x1b[31m${message}\x1b[0m`);
+        };
+
         ws.onclose = (event) => {
             if (event.code === 1008 || event.reason.includes("Forbidden")) {
-                setStatus('forbidden');
-                if (xtermRef.current) xtermRef.current.writeln('\r\n\x1b[31mAccess Denied: Developer Mode is disabled in Settings.\x1b[0m');
-            } else {
-                setStatus('disconnected');
+                giveUp('Access Denied: Developer Mode is disabled in Settings.', 'forbidden');
+                return;
+            }
+            setStatus('disconnected');
+            failedAttemptsRef.current = opened ? 0 : failedAttemptsRef.current + 1;
+
+            const scheduleRetry = () => {
+                if (failedAttemptsRef.current >= MAX_FAILED_ATTEMPTS) {
+                    giveUp('Could not connect to the terminal. Check the server and reopen this page to try again.', 'disconnected');
+                    return;
+                }
                 if (xtermRef.current) xtermRef.current.writeln('\r\n\x1b[33mConnection lost. Retrying in 3 seconds...\x1b[0m');
-                
-                // Throttled auto-reconnect
                 reconnectTimeoutRef.current = window.setTimeout(() => {
                     doConnect();
                 }, 3000);
+            };
+
+            if (opened) {
+                scheduleRetry();
+                return;
             }
+            // Browsers hide the HTTP status of a rejected WebSocket handshake (always code 1006),
+            // so ask the API why the connection was refused instead of retrying blindly.
+            fetch('/api/config', { credentials: 'same-origin' })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((cfg: { developer_mode?: boolean } | null) => {
+                    if (cfg && cfg.developer_mode === false) {
+                        giveUp('Access Denied: Developer Mode is disabled. Enable it in Settings > Developer Options.', 'forbidden');
+                    } else {
+                        scheduleRetry();
+                    }
+                })
+                .catch(scheduleRetry);
         };
 
         ws.onerror = () => {

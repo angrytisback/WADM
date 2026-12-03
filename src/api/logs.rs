@@ -152,7 +152,12 @@ pub fn init() {
         .expect("Failed to set logger");
 }
 
-pub async fn get_logs() -> impl Responder {
+pub async fn get_logs(user: crate::auth::AuthenticatedUser) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
     let entries = LOG_STORE.entries.lock().unwrap_or_else(|e| e.into_inner());
     HttpResponse::Ok().json(&*entries)
 }

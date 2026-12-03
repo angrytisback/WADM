@@ -129,7 +129,10 @@ function MainContent() {
         .catch(() => {});
     };
     fetchPlugins();
-    const interval = setInterval(fetchPlugins, 5000);
+    // Plugin list rarely changes: poll slowly and never while the tab is hidden.
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchPlugins();
+    }, 30000);
     return () => clearInterval(interval);
   }, [wadmAuthenticated]);
 

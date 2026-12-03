@@ -62,11 +62,30 @@ pub fn configure_routes(cfg: &mut actix_web::web::ServiceConfig) {
         );
 }
 
+/// Prometheus metrics reveal internal counters (auth failures, session counts, ...).
+/// They are served to loopback scrapers only, unless the operator opts in to
+/// public exposure with `WADM_METRICS_PUBLIC=1`.
+fn metrics_access_allowed(peer: Option<std::net::SocketAddr>, public: bool) -> bool {
+    public || peer.is_none_or(|a| a.ip().is_loopback())
+}
+
 pub async fn forward_to_korgan(
     req: actix_web::HttpRequest,
     mut payload: actix_web::web::Payload,
     bridge: actix_web::web::Data<KorganBridge>,
 ) -> actix_web::HttpResponse {
+    if req.path() == "/metrics" {
+        let public = std::env::var("WADM_METRICS_PUBLIC")
+            .map(|v| v == "1" || v == "true")
+            .unwrap_or(false);
+        if !metrics_access_allowed(req.peer_addr(), public) {
+            return problem_response(
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "metrics are only available from localhost",
+            );
+        }
+    }
     let limit = bridge.body_limit_bytes;
     let mut body_buf = BytesMut::new();
     let cap = limit.saturating_add(1);
@@ -215,4 +234,21 @@ fn problem_response(
         .content_type("application/problem+json")
         .insert_header(("Cache-Control", "no-store"))
         .json(body)
+}
+
+#[cfg(test)]
+mod metrics_guard_tests {
+    use super::metrics_access_allowed;
+    use std::net::SocketAddr;
+
+    #[test]
+    fn metrics_are_loopback_only_by_default() {
+        let lo: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let v6: SocketAddr = "[::1]:5000".parse().unwrap();
+        let remote: SocketAddr = "203.0.113.7:5000".parse().unwrap();
+        assert!(metrics_access_allowed(Some(lo), false));
+        assert!(metrics_access_allowed(Some(v6), false));
+        assert!(!metrics_access_allowed(Some(remote), false));
+        assert!(metrics_access_allowed(Some(remote), true));
+    }
 }

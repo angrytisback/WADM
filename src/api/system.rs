@@ -1134,7 +1134,12 @@ fn parse_system_groups_map() -> std::collections::HashMap<String, Vec<String>> {
     map
 }
 
-pub async fn list_system_users(_user: crate::auth::AuthenticatedUser) -> impl Responder {
+pub async fn list_system_users(user: crate::auth::AuthenticatedUser) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
     let mut users: Vec<SystemUser> = Vec::new();
     let group_map = parse_system_groups_map();
 
@@ -1189,7 +1194,12 @@ pub async fn list_system_users(_user: crate::auth::AuthenticatedUser) -> impl Re
     HttpResponse::Ok().json(users)
 }
 
-pub async fn list_system_groups(_user: crate::auth::AuthenticatedUser) -> impl Responder {
+pub async fn list_system_groups(user: crate::auth::AuthenticatedUser) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
     let mut groups: Vec<SystemGroup> = Vec::new();
     if let Ok(content) = std::fs::read_to_string("/etc/group") {
         for line in content.lines() {

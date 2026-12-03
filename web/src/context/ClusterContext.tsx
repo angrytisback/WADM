@@ -84,8 +84,8 @@ export function ClusterProvider({ children }: { children: React.ReactNode }) {
         }, 0);
 
         const interval = setInterval(() => {
-            void refreshNodes();
-        }, 5000);
+            if (!document.hidden) void refreshNodes();
+        }, 15000);
 
         return () => {
             clearTimeout(timer);
