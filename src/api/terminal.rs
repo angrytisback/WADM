@@ -17,6 +17,25 @@ pub struct WsQuery {
     token: Option<String>,
 }
 
+/// Collapse repeated identical denials (a client retrying a refused handshake) into one
+/// audit record per user and reason per window, so retries cannot flood the audit log.
+const DENIAL_AUDIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn should_audit_denial(user: &str, reason: &str) -> bool {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> =
+        std::sync::Mutex::new(None);
+    let mut guard = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(Default::default);
+    let now = std::time::Instant::now();
+    map.retain(|_, t| now.duration_since(*t) < DENIAL_AUDIT_WINDOW);
+    let key = format!("{user}\u{0}{reason}");
+    if map.contains_key(&key) {
+        return false;
+    }
+    map.insert(key, now);
+    true
+}
+
 pub async fn ws_terminal(
     req: HttpRequest,
     stream: web::Payload,
@@ -65,15 +84,17 @@ pub async fn ws_terminal(
             claims.sub,
             claims.role
         );
-        audit.log(
-            &claims.sub,
-            claims.role.as_str(),
-            "TERMINAL_CONNECT",
-            None,
-            &client_ip,
-            "DENIED",
-            Some("Terminal access requires Admin role"),
-        );
+        if should_audit_denial(&claims.sub, "role") {
+            audit.log(
+                &claims.sub,
+                claims.role.as_str(),
+                "TERMINAL_CONNECT",
+                None,
+                &client_ip,
+                "DENIED",
+                Some("Terminal access requires Admin role"),
+            );
+        }
         return Ok(HttpResponse::Forbidden().json(serde_json::json!({
             "error": "Insufficient permissions"
         })));
@@ -83,15 +104,17 @@ pub async fn ws_terminal(
         let config = config_data.lock().unwrap_or_else(|e| e.into_inner());
         if !config.developer_mode {
             log::warn!("Attempted terminal access without Developer Mode enabled.");
-            audit.log(
-                &claims.sub,
-                claims.role.as_str(),
-                "TERMINAL_CONNECT",
-                None,
-                &client_ip,
-                "DENIED",
-                Some("Developer Mode is disabled"),
-            );
+            if should_audit_denial(&claims.sub, "devmode") {
+                audit.log(
+                    &claims.sub,
+                    claims.role.as_str(),
+                    "TERMINAL_CONNECT",
+                    None,
+                    &client_ip,
+                    "DENIED",
+                    Some("Developer Mode is disabled"),
+                );
+            }
             return Ok(HttpResponse::Forbidden().body("Developer Mode is disabled"));
         }
     }
@@ -250,4 +273,17 @@ pub async fn ws_terminal(
     });
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod denial_audit_tests {
+    use super::should_audit_denial;
+
+    #[test]
+    fn repeated_denials_are_audited_once_per_user_and_reason() {
+        let user = format!("u-{}", uuid::Uuid::new_v4());
+        assert!(should_audit_denial(&user, "devmode"));
+        assert!(!should_audit_denial(&user, "devmode"));
+        assert!(should_audit_denial(&user, "role"));
+    }
 }

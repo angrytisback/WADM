@@ -36,6 +36,8 @@ export default function Settings() {
             if (res.ok) {
                 const newConfig = await res.json();
                 setConfig(newConfig);
+                // Let other parts of the UI (e.g. the terminal) react to the new mode.
+                window.dispatchEvent(new CustomEvent('wadm:config-changed', { detail: newConfig }));
                 addToast(
                     `Developer Mode ${newConfig.developer_mode ? 'Enabled' : 'Disabled'}`,
                     'success'

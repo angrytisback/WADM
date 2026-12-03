@@ -4,7 +4,7 @@ import '@xterm/xterm/css/xterm.css';
 
 export default function Terminal({ visible }: { visible: boolean }) {
     const terminalRef = useRef<HTMLDivElement>(null);
-    const { xterm, fitAddon, status, connect } = useTerminal();
+    const { xterm, fitAddon, status, connect, reconnect } = useTerminal();
 
     // Handle visibility changes and DOM attachment
     useEffect(() => {
@@ -65,6 +65,14 @@ export default function Terminal({ visible }: { visible: boolean }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     <h2 style={{ fontSize: '1.5rem', fontWeight: 600, margin: 0 }}>Terminal</h2>
+                    {status === 'failed' && (
+                        <button
+                            onClick={reconnect}
+                            style={{ fontSize: '0.8rem', padding: '0.2rem 0.6rem', borderRadius: '6px', cursor: 'pointer' }}
+                        >
+                            Reconnect
+                        </button>
+                    )}
                     {status === 'connecting' && <span style={{ fontSize: '0.8rem', color: 'var(--accent-color)', opacity: 0.8 }}>Initializing session...</span>}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>

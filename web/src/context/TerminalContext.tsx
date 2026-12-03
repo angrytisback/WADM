@@ -5,10 +5,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import { useAuth } from './AuthContext';
 
 interface TerminalContextType {
-    status: 'connecting' | 'connected' | 'disconnected' | 'forbidden';
+    status: 'connecting' | 'connected' | 'disconnected' | 'forbidden' | 'failed';
     xterm: XTerm | null;
     fitAddon: FitAddon | null;
     connect: () => void;
+    reconnect: () => void;
 }
 
 const TerminalContext = createContext<TerminalContextType | undefined>(undefined);
@@ -78,7 +79,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         };
 
         const MAX_FAILED_ATTEMPTS = 5;
-        const giveUp = (message: string, state: 'forbidden' | 'disconnected') => {
+        const giveUp = (message: string, state: 'forbidden' | 'failed') => {
             setStatus(state);
             if (xtermRef.current) xtermRef.current.writeln(`\r\n\x1b[31m${message}\x1b[0m`);
         };
@@ -93,7 +94,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
             const scheduleRetry = () => {
                 if (failedAttemptsRef.current >= MAX_FAILED_ATTEMPTS) {
-                    giveUp('Could not connect to the terminal. Check the server and reopen this page to try again.', 'disconnected');
+                    giveUp('Could not connect to the terminal. Use Reconnect to try again.', 'failed');
                     return;
                 }
                 if (xtermRef.current) xtermRef.current.writeln('\r\n\x1b[33mConnection lost. Retrying in 3 seconds...\x1b[0m');
@@ -123,6 +124,26 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         ws.onerror = () => {
             setStatus('disconnected');
         };
+    }, []);
+
+    // When Developer Mode is switched on in Settings, drop the stale "forbidden" state and
+    // let the terminal reconnect instead of requiring a page reload.
+    useEffect(() => {
+        const onConfigChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{ developer_mode?: boolean }>).detail;
+            if (detail?.developer_mode) {
+                failedAttemptsRef.current = 0;
+                setStatus((prev) => (prev === 'forbidden' || prev === 'failed' ? 'disconnected' : prev));
+                if (xtermRef.current) xtermRef.current.clear();
+            }
+        };
+        window.addEventListener('wadm:config-changed', onConfigChanged);
+        return () => window.removeEventListener('wadm:config-changed', onConfigChanged);
+    }, []);
+
+    const reconnect = useCallback(() => {
+        failedAttemptsRef.current = 0;
+        setStatus('disconnected');
     }, []);
 
     useEffect(() => {
@@ -170,7 +191,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     return (
-        <TerminalContext.Provider value={{ status, xterm, fitAddon, connect }}>
+        <TerminalContext.Provider value={{ status, xterm, fitAddon, connect, reconnect }}>
             {children}
         </TerminalContext.Provider>
     );
