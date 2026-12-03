@@ -902,7 +902,13 @@ pub fn get_wadm_db_path() -> PathBuf {
 // REST API Handlers
 // ============================================================================
 
-pub async fn list_jobs(manager: web::Data<Arc<JobManager>>) -> impl Responder {
+pub async fn list_jobs(
+    user: crate::auth::AuthenticatedUser,
+    manager: web::Data<Arc<JobManager>>,
+) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json("Insufficient permissions");
+    }
     match manager.list_jobs(50) {
         Ok(jobs) => HttpResponse::Ok().json(jobs),
         Err(e) => {
@@ -913,9 +919,13 @@ pub async fn list_jobs(manager: web::Data<Arc<JobManager>>) -> impl Responder {
 }
 
 pub async fn get_job(
+    user: crate::auth::AuthenticatedUser,
     path: web::Path<String>,
     manager: web::Data<Arc<JobManager>>,
 ) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json("Insufficient permissions");
+    }
     let job_id = path.into_inner();
     match manager.get_job(&job_id) {
         Ok(Some(job)) => HttpResponse::Ok().json(job),
@@ -928,9 +938,13 @@ pub async fn get_job(
 }
 
 pub async fn stream_job_logs(
+    user: crate::auth::AuthenticatedUser,
     path: web::Path<String>,
     manager: web::Data<Arc<JobManager>>,
 ) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json("Insufficient permissions");
+    }
     let job_id = path.into_inner();
 
     let job = match manager.get_job(&job_id) {

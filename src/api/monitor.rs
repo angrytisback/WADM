@@ -717,7 +717,13 @@ pub struct ProcessInfo {
     pub memory: u64,
 }
 
-pub async fn get_processes(data: web::Data<AppState>) -> impl Responder {
+pub async fn get_processes(
+    user: crate::auth::AuthenticatedUser,
+    data: web::Data<AppState>,
+) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json("Insufficient permissions");
+    }
     let mut sys = data.sys.lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let cpu_count = sys.cpus().len() as f32;

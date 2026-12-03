@@ -346,6 +346,7 @@ async fn b3_viewer_blocked_from_sensitive_info_endpoints_operator_allowed() {
         "/api/system/groups",
         "/api/system/cron",
         "/api/system/hosts",
+        "/api/processes",
     ] {
         let req = TestRequest::get()
             .uri(path)
@@ -359,7 +360,7 @@ async fn b3_viewer_blocked_from_sensitive_info_endpoints_operator_allowed() {
         );
     }
 
-    for path in ["/api/logs", "/api/audit-logs"] {
+    for path in ["/api/logs", "/api/audit-logs", "/api/processes"] {
         let req = TestRequest::get()
             .uri(path)
             .insert_header((header::AUTHORIZATION, format!("Bearer {operator_token}")))
