@@ -48,3 +48,65 @@ pub fn get_cert_paths() -> (PathBuf, PathBuf) {
         certs_dir.join("privkey.pem"),
     )
 }
+
+/// True for an IP literal or an RFC 1123 hostname (labels of letters, digits and inner
+/// hyphens, each 1-63 chars, 253 total). `allow_wildcard` permits a leading `*.` label.
+pub fn is_valid_hostname_or_ip(value: &str, allow_wildcard: bool) -> bool {
+    if value.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    let host = match value.strip_prefix("*.") {
+        Some(rest) if allow_wildcard => rest,
+        _ => value,
+    };
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    host.trim_end_matches('.').split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+#[cfg(test)]
+mod hostname_tests {
+    use super::is_valid_hostname_or_ip;
+
+    #[test]
+    fn accepts_hostnames_and_ips() {
+        for ok in [
+            "localhost",
+            "panel.example.com",
+            "a-b.example.org",
+            "10.0.0.5",
+            "::1",
+            "example.com.",
+        ] {
+            assert!(is_valid_hostname_or_ip(ok, false), "{ok}");
+        }
+        assert!(is_valid_hostname_or_ip("*.example.com", true));
+    }
+
+    #[test]
+    fn rejects_malformed_values() {
+        for bad in [
+            "",
+            " ",
+            "-bad.com",
+            "bad-.com",
+            "a..b",
+            "exa mple.com",
+            "a/b",
+            "a;rm -rf",
+            "evil.com\nx",
+            "ünicode.com",
+            "*.example.com",
+            &"a".repeat(64),
+        ] {
+            assert!(!is_valid_hostname_or_ip(bad, false), "{bad}");
+        }
+    }
+}

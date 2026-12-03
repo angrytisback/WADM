@@ -80,7 +80,18 @@ pub async fn generate_self_signed_cert(
     audit: web::Data<Arc<AuditLogger>>,
     body: web::Json<GenerateSelfSignedRequest>,
 ) -> impl Responder {
-    let domain = body.domain.as_deref();
+    let domain = body
+        .domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    if let Some(d) = domain {
+        if !crate::ssl::is_valid_hostname_or_ip(d, false) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Invalid hostname: use a DNS name or an IP address"
+            }));
+        }
+    }
 
     match generate_self_signed(domain) {
         Ok(generated) => {
@@ -101,8 +112,6 @@ pub async fn generate_self_signed_cert(
                 }));
             }
 
-            let _ = ssl_db.set_enabled(true, false);
-
             audit.log(
                 &admin.0.username,
                 admin.0.role.as_str(),
@@ -115,7 +124,7 @@ pub async fn generate_self_signed_cert(
 
             HttpResponse::Ok().json(serde_json::json!({
                 "status": "success",
-                "message": "Self-signed certificate generated and applied successfully",
+                "message": "Self-signed certificate generated. Use \"Enable HTTPS\" to switch the panel to TLS.",
                 "expires_at": generated.expires_at,
                 "issuer": generated.issuer,
             }))
@@ -147,6 +156,19 @@ pub async fn upload_custom_cert(
         return HttpResponse::BadRequest().json(serde_json::json!({
             "error": "Certificate and Private Key PEM contents cannot be empty"
         }));
+    }
+
+    if let Some(d) = body
+        .domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        if !crate::ssl::is_valid_hostname_or_ip(d, true) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Invalid domain: use a DNS name or an IP address"
+            }));
+        }
     }
 
     // Validate PEM format and ensure key matches certificate
@@ -206,8 +228,6 @@ pub async fn upload_custom_cert(
         }));
     }
 
-    let _ = ssl_db.set_enabled(true, false);
-
     audit.log(
         &admin.0.username,
         admin.0.role.as_str(),
@@ -220,7 +240,7 @@ pub async fn upload_custom_cert(
 
     HttpResponse::Ok().json(serde_json::json!({
         "status": "success",
-        "message": "Custom certificate and private key saved and activated successfully"
+        "message": "Custom certificate and private key saved. Use \"Enable HTTPS\" to switch the panel to TLS."
     }))
 }
 
@@ -236,6 +256,14 @@ pub async fn request_letsencrypt_cert(
     if domain.is_empty() {
         return HttpResponse::BadRequest().json(serde_json::json!({
             "error": "Domain name is required"
+        }));
+    }
+
+    if !crate::ssl::is_valid_hostname_or_ip(&domain, false)
+        || domain.parse::<std::net::IpAddr>().is_ok()
+    {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "Invalid domain: Let's Encrypt needs a public DNS name (no IP addresses or wildcards)"
         }));
     }
 
