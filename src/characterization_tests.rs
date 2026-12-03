@@ -63,11 +63,15 @@ impl TestHarness {
         LOGIN_RATE_LIMITER.reset("127.0.0.1");
 
         let user_db = Arc::new(UserDatabase::new_in_memory().expect("in-memory user db"));
-        let job_db = Arc::new(crate::api::jobs::JobDatabase::new_in_memory().expect("in-memory job db"));
+        let job_db =
+            Arc::new(crate::api::jobs::JobDatabase::new_in_memory().expect("in-memory job db"));
         let ssl_db = Arc::new(crate::ssl::SslDatabase::new_in_memory().expect("in-memory ssl db"));
         let proxy_db = Arc::new(ProxyDatabase::new_in_memory().expect("in-memory proxy db"));
-        let cluster_db = Arc::new(crate::cluster::ClusterDatabase::new_in_memory().expect("in-memory cluster db"));
-        let audit_logger = Arc::new(crate::audit::AuditLogger::new_in_memory().expect("in-memory audit logger"));
+        let cluster_db = Arc::new(
+            crate::cluster::ClusterDatabase::new_in_memory().expect("in-memory cluster db"),
+        );
+        let audit_logger =
+            Arc::new(crate::audit::AuditLogger::new_in_memory().expect("in-memory audit logger"));
         let challenge_store = crate::ssl::create_challenge_store();
 
         let job_manager = crate::api::jobs::JobManager::new_with_ssl(
@@ -77,9 +81,15 @@ impl TestHarness {
         );
 
         // Seed users in UserDatabase
-        user_db.create_user("admin", "AdminPass123!", UserRole::Admin).expect("create admin");
-        user_db.create_user("operator", "OperatorPass123!", UserRole::Operator).expect("create operator");
-        user_db.create_user("viewer", "ViewerPass123!", UserRole::Viewer).expect("create viewer");
+        user_db
+            .create_user("admin", "AdminPass123!", UserRole::Admin)
+            .expect("create admin");
+        user_db
+            .create_user("operator", "OperatorPass123!", UserRole::Operator)
+            .expect("create operator");
+        user_db
+            .create_user("viewer", "ViewerPass123!", UserRole::Viewer)
+            .expect("create viewer");
 
         // Mint tokens
         let admin_token = Self::mint_token("admin", UserRole::Admin, 7200);
@@ -90,12 +100,19 @@ impl TestHarness {
 
         // Revoke the revoked token
         let token_hash = crate::auth::hash_token(&revoked_token);
-        user_db.revoke_token(&token_hash, None, "revoked_user", Utc::now().timestamp() + 7200)
+        user_db
+            .revoke_token(
+                &token_hash,
+                None,
+                "revoked_user",
+                Utc::now().timestamp() + 7200,
+            )
             .expect("revoke token");
 
         let sys = System::new_all();
         let networks = Networks::new_with_refreshed_list();
-        let (metrics_sender, _) = tokio::sync::broadcast::channel::<crate::api::monitor::SystemStats>(32);
+        let (metrics_sender, _) =
+            tokio::sync::broadcast::channel::<crate::api::monitor::SystemStats>(32);
         let app_state = web::Data::new(AppState {
             sys: Mutex::new(sys),
             networks: Mutex::new(networks),
@@ -130,9 +147,11 @@ impl TestHarness {
         let auth_store = web::Data::new(Mutex::new(None::<crate::api::auth::AuthStore>));
         let app_config = web::Data::new(Mutex::new(crate::api::config::AppConfig::default()));
         let driver_registry = web::Data::new(crate::drivers::DriverRegistry::detect_and_init());
-        let plugin_manager = web::Data::new(Arc::new(crate::plugins::PluginManager::default_instance()));
+        let plugin_manager =
+            web::Data::new(Arc::new(crate::plugins::PluginManager::default_instance()));
         let plugin_store = web::Data::new(Arc::new(crate::plugins::PluginStore::new()));
-        let cluster_manager = web::Data::new(crate::cluster::ClusterManager::new(self.cluster_db.clone()));
+        let cluster_manager =
+            web::Data::new(crate::cluster::ClusterManager::new(self.cluster_db.clone()));
 
         test::init_service(
             App::new()
@@ -238,7 +257,12 @@ async fn test_auth_04_login_success() {
 
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(resp.headers().contains_key(header::SET_COOKIE));
-    let cookie_val = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    let cookie_val = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
     assert!(cookie_val.contains("wadm_token"));
 
     let body: Value = test::read_body_json(resp).await;
@@ -280,7 +304,10 @@ async fn test_auth_07_protected_route_expired_token() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/stats")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.expired_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.expired_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -295,7 +322,10 @@ async fn test_auth_08_protected_route_revoked_token() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/stats")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.revoked_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.revoked_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -310,7 +340,10 @@ async fn test_auth_09_me_bearer_token() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/auth/me")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -326,7 +359,10 @@ async fn test_auth_10_me_cookie_token() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/auth/me")
-        .insert_header((header::COOKIE, format!("wadm_token={}", harness.operator_token)))
+        .insert_header((
+            header::COOKIE,
+            format!("wadm_token={}", harness.operator_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -344,7 +380,10 @@ async fn test_auth_11_logout_revokes_token() {
     // 1. Verify token works before logout
     let req1 = TestRequest::get()
         .uri("/api/stats")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp1 = test::call_service(&app, req1).await;
     assert_eq!(resp1.status(), StatusCode::OK);
@@ -352,7 +391,10 @@ async fn test_auth_11_logout_revokes_token() {
     // 2. Call logout with token
     let req2 = TestRequest::post()
         .uri("/api/auth/logout")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp2 = test::call_service(&app, req2).await;
     assert_eq!(resp2.status(), StatusCode::OK);
@@ -360,7 +402,10 @@ async fn test_auth_11_logout_revokes_token() {
     // 3. Verify token is now rejected as revoked
     let req3 = TestRequest::get()
         .uri("/api/stats")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp3 = test::call_service(&app, req3).await;
     assert_eq!(resp3.status(), StatusCode::UNAUTHORIZED);
@@ -379,7 +424,10 @@ async fn test_auth_12_role_rbac_viewer_cannot_create_user() {
     });
     let req = TestRequest::post()
         .uri("/api/users")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.viewer_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.viewer_token),
+        ))
         .set_json(&payload)
         .to_request();
     let resp = test::call_service(&app, req).await;
@@ -397,7 +445,10 @@ async fn test_stat_01_stats_json_schema() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/stats")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -415,7 +466,10 @@ async fn test_stat_02_system_detailed_info() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/system")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -432,7 +486,10 @@ async fn test_stat_03_stats_concurrent_lock_safety() {
     for _ in 0..10 {
         let req = TestRequest::get()
             .uri("/api/stats")
-            .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+            .insert_header((
+                header::AUTHORIZATION,
+                format!("Bearer {}", harness.admin_token),
+            ))
             .to_request();
         let resp = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -449,7 +506,10 @@ async fn test_job_01_list_jobs_empty() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/jobs")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -464,7 +524,10 @@ async fn test_job_02_get_nonexistent_job() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/jobs/nonexistent-job-id")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -482,7 +545,10 @@ async fn test_job_03_get_seeded_job() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/jobs/char-job-001")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -534,7 +600,10 @@ async fn test_prx_03_list_proxy_routes() {
     let app = harness.create_service().await;
     let req = TestRequest::get()
         .uri("/api/proxy/routes")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.operator_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.operator_token),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
 
@@ -558,7 +627,10 @@ async fn test_prx_04_create_proxy_route() {
     };
     let req = TestRequest::post()
         .uri("/api/proxy/routes")
-        .insert_header((header::AUTHORIZATION, format!("Bearer {}", harness.admin_token)))
+        .insert_header((
+            header::AUTHORIZATION,
+            format!("Bearer {}", harness.admin_token),
+        ))
         .set_json(&route_payload)
         .to_request();
     let resp = test::call_service(&app, req).await;
@@ -664,7 +736,11 @@ async fn test_rbac_privileged_endpoints_reject_viewer() {
         ("GET", "/api/cluster/nodes/node-1/jobs", None),
         ("POST", "/api/cluster/nodes/generate-token", None),
         ("DELETE", "/api/cluster/nodes/node-1", None),
-        ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
+        (
+            "POST",
+            "/api/cluster/nodes/node-1/command",
+            Some(cmd.clone()),
+        ),
         ("POST", "/api/cluster/nodes/node-1/jobs", Some(cmd)),
         ("POST", "/api/cluster/nodes/node-1/services/ssh", Some(svc)),
         ("GET", "/api/db", None),
@@ -675,7 +751,11 @@ async fn test_rbac_privileged_endpoints_reject_viewer() {
     ];
     for (method, uri, body) in cases {
         let (status, text) = status_text(&app, method, uri, body, &harness.viewer_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "viewer must not reach {method} {uri}: {text}");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "viewer must not reach {method} {uri}: {text}"
+        );
     }
 }
 
@@ -688,7 +768,11 @@ async fn test_rbac_admin_only_endpoints_reject_operator() {
     let cases: Vec<(&str, &str, Option<Value>)> = vec![
         ("POST", "/api/cluster/nodes/generate-token", None),
         ("DELETE", "/api/cluster/nodes/node-1", None),
-        ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
+        (
+            "POST",
+            "/api/cluster/nodes/node-1/command",
+            Some(cmd.clone()),
+        ),
         ("POST", "/api/cluster/nodes/node-1/jobs", Some(cmd)),
         ("GET", "/api/db/postgres/app/users/data", None),
         ("GET", "/api/db/postgres/app/backups", None),
@@ -696,7 +780,11 @@ async fn test_rbac_admin_only_endpoints_reject_operator() {
     ];
     for (method, uri, body) in cases {
         let status = status_for(&app, method, uri, body, &harness.operator_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "operator must not reach {method} {uri}");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "operator must not reach {method} {uri}"
+        );
     }
 }
 
@@ -704,12 +792,28 @@ async fn test_rbac_admin_only_endpoints_reject_operator() {
 async fn test_rbac_admin_still_reaches_privileged_endpoints() {
     let harness = TestHarness::new();
     let app = harness.create_service().await;
-    for uri in ["/api/logs", "/api/audit-logs", "/api/system/users", "/api/db"] {
+    for uri in [
+        "/api/logs",
+        "/api/audit-logs",
+        "/api/system/users",
+        "/api/db",
+    ] {
         let status = status_for(&app, "GET", uri, None, &harness.admin_token).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "admin must reach GET {uri}");
-        assert_ne!(status, StatusCode::UNAUTHORIZED, "admin must reach GET {uri}");
+        assert_ne!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "admin must reach GET {uri}"
+        );
     }
-    let status = status_for(&app, "POST", "/api/cluster/nodes/generate-token", None, &harness.admin_token).await;
+    let status = status_for(
+        &app,
+        "POST",
+        "/api/cluster/nodes/generate-token",
+        None,
+        &harness.admin_token,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -719,11 +823,17 @@ async fn test_app_status_readable_by_viewer_without_secrets() {
     let app = harness.create_service().await;
     let (status, text) =
         status_text(&app, "GET", "/api/apps/status", None, &harness.viewer_token).await;
-    assert_eq!(status, StatusCode::OK, "viewer must read app status: {text}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "viewer must read app status: {text}"
+    );
     let parsed: Value = serde_json::from_str(&text).expect("status JSON");
     let entries = parsed.as_array().expect("array of app statuses");
     assert!(!entries.is_empty());
-    assert!(entries.iter().all(|e| e.get("installed").is_some() && e.get("id").is_some()));
+    assert!(entries
+        .iter()
+        .all(|e| e.get("installed").is_some() && e.get("id").is_some()));
     assert!(
         !text.contains("credentials"),
         "status endpoint must not leak credentials: {text}"

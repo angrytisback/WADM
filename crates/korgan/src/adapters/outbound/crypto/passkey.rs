@@ -139,7 +139,10 @@ impl WebAuthnService for WebauthnRsAdapter {
                     "residentKey".to_string(),
                     serde_json::Value::String("required".to_string()),
                 );
-                sel_obj.insert("requireResidentKey".to_string(), serde_json::Value::Bool(true));
+                sel_obj.insert(
+                    "requireResidentKey".to_string(),
+                    serde_json::Value::Bool(true),
+                );
             }
         }
         let ccr: CreationChallengeResponse = serde_json::from_value(ccr_json).map_err(|e| {
