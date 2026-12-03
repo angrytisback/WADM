@@ -204,6 +204,67 @@ async fn c2_xff_spoofing_cannot_bypass_login_rate_limit() {
     }
 }
 
+#[actix_web::test]
+async fn setup_stays_closed_when_auth_store_is_missing_but_an_admin_exists() {
+    // Deleting or corrupting wadm-auth.json must not turn the unauthenticated setup
+    // wizard back on while the user database still has an administrator.
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir); // seeds an Admin
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(Mutex::new(
+                None::<wadm::api::auth::AuthStore>,
+            )))
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let init = TestRequest::post().uri("/api/auth/setup/init").to_request();
+    assert_eq!(
+        test::call_service(&app, init).await.status(),
+        StatusCode::CONFLICT
+    );
+
+    let confirm = TestRequest::post()
+        .uri("/api/auth/setup/confirm")
+        .set_json(
+            json!({"password": "Attacker-Pass-1!", "secret": "JBSWY3DPEHPK3PXP", "code": "000000"}),
+        )
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, confirm).await.status(),
+        StatusCode::CONFLICT
+    );
+}
+
+#[actix_web::test]
+async fn setup_still_works_on_a_genuinely_fresh_install() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = Arc::new(UserDatabase::new(dir.path().join("fresh.db")).expect("user db"));
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(Mutex::new(
+                None::<wadm::api::auth::AuthStore>,
+            )))
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let init = TestRequest::post().uri("/api/auth/setup/init").to_request();
+    assert_eq!(
+        test::call_service(&app, init).await.status(),
+        StatusCode::OK
+    );
+}
+
 #[test]
 fn c3_legacy_default_korgan_account_purged_only_when_known_password_matches() {
     let dir = TempDir::new().expect("tempdir");

@@ -507,6 +507,53 @@ pub async fn create_item(
     }
 }
 
+/// Upper bound on entries inspected before a recursive delete is refused as too large
+/// to verify.
+const MAX_DELETE_SCAN_ENTRIES: usize = 200_000;
+
+/// `validate_and_sanitize_path` only looks at the final path component, but
+/// `remove_dir_all` also removes everything below it. This refuses deletions that would
+/// take WADM's credentials (or anything else the read policy protects) down with them:
+/// the data directory itself, any of its parents, and any directory whose tree contains
+/// a protected file. Symlinks are never followed.
+fn guard_recursive_delete(path: &Path, data_dir: &Path) -> Result<(), &'static str> {
+    let path = normalize_components(path);
+    let data_dir = normalize_components(&data_dir.canonicalize().unwrap_or(data_dir.to_path_buf()));
+    if data_dir.starts_with(&path) {
+        return Err("Deleting the WADM data directory or one of its parents is forbidden");
+    }
+
+    let is_real_dir = fs::symlink_metadata(&path)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false);
+    if !is_real_dir {
+        return Ok(());
+    }
+
+    let mut stack = vec![path];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => return Err("Directory contents could not be inspected"),
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_DELETE_SCAN_ENTRIES {
+                return Err("Directory is too large to verify before deleting");
+            }
+            let child = entry.path();
+            if enforce_path_policy(child.clone(), false).is_err() {
+                return Err("Directory contains protected files and cannot be deleted");
+            }
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                stack.push(child);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn delete_item(
     user: crate::auth::AuthenticatedUser,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
@@ -547,6 +594,11 @@ pub async fn delete_item(
         || path_str == "/media"
     {
         return HttpResponse::BadRequest().json("Deleting system root directories is forbidden");
+    }
+
+    if let Err(reason) = guard_recursive_delete(&path, &crate::api::auth::get_data_dir()) {
+        audit.log_denied(&user, "FILE_DELETE", Some(&query.path), Some(reason));
+        return HttpResponse::BadRequest().json(reason);
     }
 
     let result = if path.is_dir() {
@@ -734,6 +786,77 @@ mod tests {
                 "{p} must be forbidden for reading"
             );
         }
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wadm_files_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_recursive_delete_refuses_data_dir_and_its_parents() {
+        let root = scratch_dir("del_data");
+        let data = root.join("lib").join("wadm");
+        fs::create_dir_all(&data).unwrap();
+
+        assert!(
+            guard_recursive_delete(&data, &data).is_err(),
+            "data dir itself"
+        );
+        assert!(
+            guard_recursive_delete(&root.join("lib"), &data).is_err(),
+            "parent"
+        );
+        assert!(guard_recursive_delete(&root, &data).is_err(), "grandparent");
+        // A sibling that does not contain the data dir stays deletable.
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        assert!(guard_recursive_delete(&other, &data).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_recursive_delete_refuses_trees_holding_protected_files() {
+        let root = scratch_dir("del_tree");
+        let data = root.join("elsewhere");
+        fs::create_dir_all(&data).unwrap();
+        let tree = root.join("backup");
+        fs::create_dir_all(tree.join("nested/deeper")).unwrap();
+        fs::write(tree.join("notes.txt"), b"ok").unwrap();
+        assert!(guard_recursive_delete(&tree, &data).is_ok());
+
+        for name in [
+            "wadm-auth.json",
+            ".wadm_jwt_secret",
+            ".korgan_ed25519.pem",
+            "wadm.db",
+        ] {
+            let secret = tree.join("nested/deeper").join(name);
+            fs::write(&secret, b"secret").unwrap();
+            assert!(
+                guard_recursive_delete(&tree, &data).is_err(),
+                "a tree containing {name} must not be deletable"
+            );
+            fs::remove_file(&secret).unwrap();
+        }
+        assert!(guard_recursive_delete(&tree, &data).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_recursive_delete_guard_ignores_symlinked_dirs() {
+        let root = scratch_dir("del_symlink");
+        let data = root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("wadm-auth.json"), b"secret").unwrap();
+        let tree = root.join("tree");
+        fs::create_dir_all(&tree).unwrap();
+        std::os::unix::fs::symlink(&data, tree.join("link")).unwrap();
+        // The symlink is removed, not followed, so the protected file is safe.
+        assert!(guard_recursive_delete(&tree, &data).is_ok());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

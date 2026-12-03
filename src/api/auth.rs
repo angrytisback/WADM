@@ -302,10 +302,34 @@ pub async fn get_auth_status(
     })
 }
 
-pub async fn init_setup(data: web::Data<Mutex<Option<AuthStore>>>) -> impl Responder {
+/// Setup endpoints are unauthenticated by design, so they must never open up again
+/// just because the auth file went missing or unreadable while an administrator still
+/// exists. Fails closed when the user database cannot be queried.
+fn setup_blocked_by_existing_admin(user_db: &crate::auth::UserDatabase) -> bool {
+    match user_db.count_admins() {
+        Ok(n) => n > 0,
+        Err(e) => {
+            log::error!("Could not check for existing administrators: {}", e);
+            true
+        }
+    }
+}
+
+const SETUP_BLOCKED_MESSAGE: &str =
+    "An administrator account already exists but the auth store is missing or unreadable. \
+     Restore wadm-auth.json from a backup instead of running first-time setup.";
+
+pub async fn init_setup(
+    data: web::Data<Mutex<Option<AuthStore>>>,
+    user_db: web::Data<std::sync::Arc<crate::auth::UserDatabase>>,
+) -> impl Responder {
     let store_guard = data.lock().unwrap_or_else(|e| e.into_inner());
     if store_guard.is_some() {
         return HttpResponse::BadRequest().json("Setup already complete");
+    }
+    if setup_blocked_by_existing_admin(&user_db) {
+        log::error!("Refused first-time setup: {}", SETUP_BLOCKED_MESSAGE);
+        return HttpResponse::Conflict().json(SETUP_BLOCKED_MESSAGE);
     }
 
     let secret = Secret::generate_secret();
@@ -357,6 +381,10 @@ pub async fn confirm_setup(
 
     if store_guard.is_some() {
         return HttpResponse::BadRequest().json("Setup already complete");
+    }
+    if setup_blocked_by_existing_admin(&user_db) {
+        log::error!("Refused first-time setup: {}", SETUP_BLOCKED_MESSAGE);
+        return HttpResponse::Conflict().json(SETUP_BLOCKED_MESSAGE);
     }
 
     let secret_bytes = match Secret::Encoded(body.secret.clone()).to_bytes() {
