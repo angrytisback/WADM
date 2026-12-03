@@ -59,6 +59,21 @@ fn get_permissions_string(mode: u32) -> String {
     format!("{}{}{}", user, group, other)
 }
 
+const SHELL_STARTUP_FILES: &[&str] = &[
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".bash_logout",
+    ".profile",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".zlogout",
+    ".xinitrc",
+    ".xprofile",
+];
+
 fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathBuf, &'static str> {
     if path_str.trim().is_empty() {
         return Err("Path cannot be empty");
@@ -100,6 +115,20 @@ fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathB
         }
     };
 
+    enforce_path_policy(canonical, allow_write)
+}
+
+/// Rebuilds a path from its components so redundant separators and `.` segments
+/// disappear. `realpath(3)` is allowed to keep a leading `//` (musl does), and the
+/// policy below compares path prefixes, so it must only ever see the normalized form.
+fn normalize_components(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+/// Applies the read/write denylists to an already-resolved path and returns the
+/// normalized path on success.
+fn enforce_path_policy(canonical: PathBuf, allow_write: bool) -> Result<PathBuf, &'static str> {
+    let canonical = normalize_components(&canonical);
     let path_str_clean = canonical.to_string_lossy();
 
     // Sensitive files denied from reading
@@ -178,6 +207,12 @@ fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathB
         // Global protection against authorized_keys backdoor injection across all users
         if let Some(file_name) = canonical.file_name().and_then(|n| n.to_str()) {
             if file_name == "authorized_keys" || file_name == "authorized_keys2" {
+                return Err("Modifying critical system path is forbidden");
+            }
+            // Shell start-up files run with the privileges of whoever logs in next
+            // (often root through the web terminal), so writing them is a privilege
+            // escalation path for lower roles. Use the terminal to edit these.
+            if SHELL_STARTUP_FILES.contains(&file_name) {
                 return Err("Modifying critical system path is forbidden");
             }
         }
@@ -668,6 +703,63 @@ mod tests {
             );
             let _ = std::fs::remove_file(&p);
         }
+    }
+
+    #[test]
+    fn test_redundant_separators_cannot_bypass_write_denylist() {
+        // musl's realpath(3) keeps a leading "//", so the policy must normalize first.
+        for p in [
+            "//etc/cron.d/x",
+            "//etc/sudoers.d/x",
+            "//etc/ld.so.preload",
+            "///etc/profile.d/x.sh",
+            "/etc//cron.d//x",
+            "/etc/./cron.d/x",
+            "//usr/local/bin/x",
+            "//bin/x",
+            "//root/.ssh/foo",
+        ] {
+            assert!(
+                enforce_path_policy(PathBuf::from(p), true).is_err(),
+                "{p} must be forbidden for writing"
+            );
+        }
+        for p in [
+            "//etc/shadow",
+            "///etc/gshadow",
+            "//var/lib/wadm/.wadm_jwt_secret",
+        ] {
+            assert!(
+                enforce_path_policy(PathBuf::from(p), false).is_err(),
+                "{p} must be forbidden for reading"
+            );
+        }
+    }
+
+    #[test]
+    fn test_policy_returns_normalized_path() {
+        // Compare as text: `PathBuf` equality is component-wise and would hide a
+        // leftover "//".
+        let out = enforce_path_policy(PathBuf::from("//tmp//a/./b"), true).unwrap();
+        assert_eq!(out.to_str().unwrap(), "/tmp/a/b");
+    }
+
+    #[test]
+    fn test_shell_startup_files_are_not_writable() {
+        for p in [
+            "/root/.bashrc",
+            "/home/alice/.profile",
+            "/home/alice/.zshrc",
+            "//root/.bash_profile",
+        ] {
+            assert!(
+                enforce_path_policy(PathBuf::from(p), true).is_err(),
+                "{p} must be forbidden for writing"
+            );
+        }
+        // Reading them stays allowed, and ordinary files remain writable.
+        assert!(enforce_path_policy(PathBuf::from("/root/.bashrc"), false).is_ok());
+        assert!(enforce_path_policy(PathBuf::from("/tmp/notes.txt"), true).is_ok());
     }
 
     #[test]
