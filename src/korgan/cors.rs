@@ -112,7 +112,43 @@ pub fn build_cors_from_env(
         .max_age(3600)
 }
 
-fn is_allowed_fallback_origin(origin_str: &str, extra_origins: &[String]) -> bool {
+fn is_private_or_lan_host(host: &str) -> bool {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => {
+                let seg0 = v6.segments()[0];
+                v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+            }
+        };
+    }
+
+    let lower = host.to_ascii_lowercase();
+    lower.ends_with(".local") || lower.ends_with(".lan") || lower.ends_with(".home.arpa")
+}
+
+fn extract_host_from_header(host_header: &str) -> Option<&str> {
+    let trimmed = host_header.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let end = rest.find(']')?;
+        return Some(&trimmed[..=end + 1]);
+    }
+    Some(trimmed.split(':').next().unwrap_or(trimmed))
+}
+
+fn is_allowed_fallback_origin(
+    origin_str: &str,
+    req_host_header: Option<&str>,
+    extra_origins: &[String],
+) -> bool {
     let Ok(uri) = origin_str.parse::<http::Uri>() else {
         return false;
     };
@@ -148,15 +184,23 @@ fn is_allowed_fallback_origin(origin_str: &str, extra_origins: &[String]) -> boo
     let is_loopback_host =
         host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]";
     let is_wadm_port = matches!(authority.port_u16(), Some(8168 | 5173));
+    let is_same_host = req_host_header
+        .and_then(extract_host_from_header)
+        .is_some_and(|rh| rh.eq_ignore_ascii_case(host));
+    let is_trusted_wadm_port = is_wadm_port && (is_private_or_lan_host(host) || is_same_host);
 
-    is_loopback_host || is_wadm_port || extra_origins.iter().any(|o| o == origin_str)
+    is_loopback_host || is_trusted_wadm_port || extra_origins.iter().any(|o| o == origin_str)
 }
 
 fn build_localhost_fallback(extra_origins: Vec<String>) -> Cors {
-    Cors::default().allowed_origin_fn(move |origin, _req_head| {
-        origin
-            .to_str()
-            .is_ok_and(|origin_str| is_allowed_fallback_origin(origin_str, &extra_origins))
+    Cors::default().allowed_origin_fn(move |origin, req_head| {
+        let req_host = req_head
+            .headers()
+            .get(actix_web::http::header::HOST)
+            .and_then(|h| h.to_str().ok());
+        origin.to_str().is_ok_and(|origin_str| {
+            is_allowed_fallback_origin(origin_str, req_host, &extra_origins)
+        })
     })
 }
 
@@ -203,13 +247,22 @@ mod tests {
             "http://192.168.1.50:8168",
             "https://mybox.local:8168",
             "http://10.0.0.12:5173",
+            "http://172.16.0.5:8168",
+            "http://[fd00::1]:8168",
             "https://panel.internal",
         ] {
             assert!(
-                is_allowed_fallback_origin(allowed, &extra),
+                is_allowed_fallback_origin(allowed, Some("localhost:8168"), &extra),
                 "expected allowed origin: {allowed}"
             );
         }
+
+        // Same-host public origin on WADM port is allowed
+        assert!(is_allowed_fallback_origin(
+            "https://panel.example.com:8168",
+            Some("panel.example.com:8168"),
+            &extra
+        ));
     }
 
     #[test]
@@ -218,6 +271,9 @@ mod tests {
         for rejected in [
             "http://localhost.evil.com",
             "https://localhost.attacker.org:8443",
+            "https://evil.com:8168",
+            "http://attacker.org:5173",
+            "http://8.8.8.8:8168",
             "http://127.0.0.1.nip.io",
             "http://127.0.0.10",
             "http://evil.com:81680",
@@ -233,7 +289,7 @@ mod tests {
             "",
         ] {
             assert!(
-                !is_allowed_fallback_origin(rejected, &extra),
+                !is_allowed_fallback_origin(rejected, Some("localhost:8168"), &extra),
                 "expected rejected origin: {rejected}"
             );
         }

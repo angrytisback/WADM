@@ -1,0 +1,406 @@
+//! HTTP-level integration tests verifying WADM security hardening invariants:
+//! - C1: Viewer blocked from `/api/files/{list,read,download}`; Korgan keys/DB denied even for Admin
+//! - C2: `X-Forwarded-For` spoofing cannot bypass login rate limiting when `WADM_TRUST_PROXY` is unset
+//! - C3: Legacy hardcoded `korgan` account purged only when default password matches
+//! - C5: Default CORS fallback rejects public domains/IPs on ports 8168/5173 while allowing LAN/loopback/same-host
+//! - B3: Viewer blocked from `/api/logs`, `/api/audit-logs`, `/api/system/{users,groups,cron,hosts}`
+//! - B11: `/api/system/dns` degrades gracefully (200 OK) without `systemd-resolved`
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use actix_web::{
+    http::{header, StatusCode},
+    test::{self, TestRequest},
+    web, App,
+};
+use chrono::Utc;
+use jsonwebtoken::{encode, EncodingKey, Header};
+use serde_json::json;
+use sysinfo::{Networks, System};
+use tempfile::TempDir;
+
+use wadm::api::auth::Claims;
+use wadm::api::monitor::AppState;
+use wadm::auth::{UserDatabase, UserRole};
+use wadm::korgan::build_cors_from_env;
+use wadm::middleware::Auth;
+
+fn mint_wadm_token(username: &str, role: UserRole) -> String {
+    let now = Utc::now().timestamp();
+    let claims = Claims {
+        sub: username.to_owned(),
+        role,
+        iat: usize::try_from(now).unwrap_or(0),
+        exp: usize::try_from(now + 3600).unwrap_or(0),
+        jti: Some(uuid::Uuid::new_v4().to_string()),
+    };
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(wadm::api::auth::JWT_SECRET.as_slice()),
+    )
+    .expect("encode wadm jwt")
+}
+
+fn build_test_user_db(dir: &TempDir) -> Arc<UserDatabase> {
+    let db = Arc::new(UserDatabase::new(dir.path().join("wadm_sec.db")).expect("create user db"));
+    db.create_user("admin", "AdminPass123!", UserRole::Admin)
+        .expect("seed admin");
+    db.create_user("operator", "OperatorPass123!", UserRole::Operator)
+        .expect("seed operator");
+    db.create_user("viewer", "ViewerPass123!", UserRole::Viewer)
+        .expect("seed viewer");
+    db
+}
+
+fn build_app_state() -> web::Data<AppState> {
+    let (metrics_sender, _) =
+        tokio::sync::broadcast::channel::<wadm::api::monitor::SystemStats>(32);
+    web::Data::new(AppState {
+        sys: Mutex::new(System::new()),
+        networks: Mutex::new(Networks::new()),
+        metrics_sender,
+    })
+}
+
+fn build_audit_logger(dir: &TempDir) -> Arc<wadm::audit::AuditLogger> {
+    Arc::new(wadm::audit::AuditLogger::new(dir.path().join("wadm_audit.db")).expect("audit logger"))
+}
+
+#[actix_web::test]
+async fn c1_viewer_blocked_from_files_and_sensitive_korgan_files_denied_for_admin() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let normal_file = dir.path().join("hello.txt");
+    std::fs::write(&normal_file, "safe content").expect("write normal file");
+
+    let sensitive_files = [
+        dir.path().join(".korgan_ed25519.pem"),
+        dir.path().join(".korgan_aes_master_key"),
+        dir.path().join("korgan.db"),
+        dir.path().join(".wadm_jwt_secret"),
+    ];
+    for path in &sensitive_files {
+        std::fs::write(path, "top-secret-material").expect("write sensitive file");
+    }
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let viewer_token = mint_wadm_token("viewer", UserRole::Viewer);
+    let admin_token = mint_wadm_token("admin", UserRole::Admin);
+
+    // Viewer MUST receive 403 Forbidden on list, read, and download
+    for uri in [
+        format!("/api/files/list?path={}", dir.path().display()),
+        format!("/api/files/read?path={}", normal_file.display()),
+        format!("/api/files/download?path={}", normal_file.display()),
+    ] {
+        let req = TestRequest::get()
+            .uri(&uri)
+            .insert_header((header::AUTHORIZATION, format!("Bearer {viewer_token}")))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "Viewer must be forbidden on {uri}"
+        );
+    }
+
+    // Admin can list directory and read normal file
+    let list_req = TestRequest::get()
+        .uri(&format!("/api/files/list?path={}", dir.path().display()))
+        .insert_header((header::AUTHORIZATION, format!("Bearer {admin_token}")))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, list_req).await.status(),
+        StatusCode::OK
+    );
+
+    let read_ok_req = TestRequest::get()
+        .uri(&format!("/api/files/read?path={}", normal_file.display()))
+        .insert_header((header::AUTHORIZATION, format!("Bearer {admin_token}")))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, read_ok_req).await.status(),
+        StatusCode::OK
+    );
+
+    // Even Admin MUST be denied reading or downloading Korgan/WADM key & DB files
+    for path in &sensitive_files {
+        for endpoint in ["/api/files/read", "/api/files/download"] {
+            let uri = format!("{endpoint}?path={}", path.display());
+            let req = TestRequest::get()
+                .uri(&uri)
+                .insert_header((header::AUTHORIZATION, format!("Bearer {admin_token}")))
+                .to_request();
+            let resp = test::call_service(&app, req).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "Sensitive file must be blocked for Admin on {uri}"
+            );
+        }
+    }
+}
+
+#[actix_web::test]
+async fn c2_xff_spoofing_cannot_bypass_login_rate_limit() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(Mutex::new(
+                None::<wadm::api::auth::AuthStore>,
+            )))
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    // Use a dedicated TEST-NET-2 peer IP so this test does not collide with other tests.
+    let peer: SocketAddr = "198.51.100.42:50000".parse().expect("valid socket addr");
+
+    for attempt in 1..=6u8 {
+        let spoofed_xff = format!("203.0.113.{attempt}");
+        let req = TestRequest::post()
+            .uri("/api/auth/login")
+            .peer_addr(peer)
+            .insert_header(("X-Forwarded-For", spoofed_xff))
+            .set_json(json!({
+                "username": "operator",
+                "password": "WrongPassword!"
+            }))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        if attempt <= 5 {
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "attempt {attempt} should fail with 401"
+            );
+        } else {
+            assert_eq!(
+                resp.status(),
+                StatusCode::TOO_MANY_REQUESTS,
+                "6th attempt must be rate-limited with 429 despite rotating X-Forwarded-For"
+            );
+        }
+    }
+}
+
+#[test]
+fn c3_legacy_default_korgan_account_purged_only_when_known_password_matches() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("wadm_purge.db");
+
+    // 1. Seed legacy default account with known hardcoded password, then re-open DB
+    //    (UserDatabase::new executes the startup purge automatically).
+    {
+        let db = UserDatabase::new(db_path.clone()).expect("user db");
+        db.create_user("korgan", "KorganPassword123!", UserRole::Operator)
+            .expect("seed legacy korgan");
+        assert!(db
+            .list_users()
+            .expect("list users")
+            .iter()
+            .any(|u| u.username == "korgan"));
+    }
+    {
+        let reopened = UserDatabase::new(db_path.clone()).expect("reopen user db");
+        assert!(
+            !reopened
+                .list_users()
+                .expect("list users after purge")
+                .iter()
+                .any(|u| u.username == "korgan"),
+            "legacy korgan account with default password must be purged on startup"
+        );
+    }
+
+    // 2. Seed korgan with a rotated custom password -> MUST NOT be purged on startup.
+    {
+        let db = UserDatabase::new(db_path.clone()).expect("user db");
+        db.create_user("korgan", "RotatedCustomSecret!2026", UserRole::Operator)
+            .expect("seed rotated korgan");
+    }
+    {
+        let reopened = UserDatabase::new(db_path).expect("reopen user db");
+        assert!(
+            reopened
+                .list_users()
+                .expect("list users after rotated reopen")
+                .iter()
+                .any(|u| u.username == "korgan"),
+            "korgan account with rotated password must be preserved on startup"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn c5_cors_rejects_public_origins_on_wadm_ports_and_allows_lan_and_same_host() {
+    let app = test::init_service(
+        App::new()
+            .wrap(build_cors_from_env(None, None, None))
+            .route("/ping", web::get().to(|| async { "pong" })),
+    )
+    .await;
+
+    // Public attacker origins on WADM/Vite ports MUST NOT receive Access-Control-Allow-Origin
+    for evil_origin in [
+        "https://evil.com:8168",
+        "http://attacker.org:5173",
+        "http://8.8.8.8:8168",
+        "https://localhost.evil.com:8168",
+    ] {
+        let req = TestRequest::get()
+            .uri("/ping")
+            .insert_header((header::HOST, "localhost:8168"))
+            .insert_header((header::ORIGIN, evil_origin))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none(),
+            "public origin {evil_origin} must be rejected by default CORS fallback"
+        );
+    }
+
+    // Loopback, LAN/private IP, and .local origins on WADM ports MUST be allowed
+    for allowed_origin in [
+        "http://localhost:8168",
+        "http://192.168.1.50:8168",
+        "https://mybox.local:8168",
+        "http://10.0.0.12:5173",
+    ] {
+        let req = TestRequest::get()
+            .uri("/ping")
+            .insert_header((header::HOST, "localhost:8168"))
+            .insert_header((header::ORIGIN, allowed_origin))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some(allowed_origin),
+            "trusted origin {allowed_origin} must be allowed"
+        );
+    }
+
+    // Same-host public origin matching Host header on port 8168 MUST be allowed
+    let same_host_req = TestRequest::get()
+        .uri("/ping")
+        .insert_header((header::HOST, "panel.example.com:8168"))
+        .insert_header((header::ORIGIN, "https://panel.example.com:8168"))
+        .to_request();
+    let same_host_resp = test::call_service(&app, same_host_req).await;
+    assert_eq!(
+        same_host_resp
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://panel.example.com:8168"),
+        "same-host origin matching Host header must be allowed"
+    );
+}
+
+#[actix_web::test]
+async fn b3_viewer_blocked_from_sensitive_info_endpoints_operator_allowed() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(build_app_state())
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let viewer_token = mint_wadm_token("viewer", UserRole::Viewer);
+    let operator_token = mint_wadm_token("operator", UserRole::Operator);
+
+    for path in [
+        "/api/logs",
+        "/api/audit-logs",
+        "/api/system/users",
+        "/api/system/groups",
+        "/api/system/cron",
+        "/api/system/hosts",
+    ] {
+        let req = TestRequest::get()
+            .uri(path)
+            .insert_header((header::AUTHORIZATION, format!("Bearer {viewer_token}")))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "Viewer must receive 403 on {path}"
+        );
+    }
+
+    for path in ["/api/logs", "/api/audit-logs"] {
+        let req = TestRequest::get()
+            .uri(path)
+            .insert_header((header::AUTHORIZATION, format!("Bearer {operator_token}")))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "Operator must receive 200 on {path}"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn b11_dns_info_degrades_gracefully_without_500() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(build_app_state())
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let operator_token = mint_wadm_token("operator", UserRole::Operator);
+    let req = TestRequest::get()
+        .uri("/api/system/dns")
+        .insert_header((header::AUTHORIZATION, format!("Bearer {operator_token}")))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "/api/system/dns must never return 500 on hosts without systemd-resolved"
+    );
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert!(
+        body.get("stats")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty()),
+        "response must contain non-empty stats string"
+    );
+}

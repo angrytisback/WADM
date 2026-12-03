@@ -819,34 +819,45 @@ pub async fn handle_maintenance_action(
 }
 
 pub async fn get_dns_info() -> impl Responder {
-    let output = Command::new("sudo")
-        .args(["-n", "resolvectl", "statistics"])
-        .output()
-        .or_else(|_| {
-            Command::new("sudo")
-                .args(["-n", "systemd-resolve", "--statistics"])
-                .output()
-        });
+    let candidates: &[(&str, &[&str])] = &[
+        ("resolvectl", &["statistics"]),
+        ("sudo", &["-n", "resolvectl", "statistics"]),
+        ("systemd-resolve", &["--statistics"]),
+        ("sudo", &["-n", "systemd-resolve", "--statistics"]),
+    ];
 
-    match output {
-        Ok(o) => {
-            if !o.status.success() {
-                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                let msg = if err.is_empty() {
-                    String::from_utf8_lossy(&o.stdout).trim().to_string()
-                } else {
-                    err
-                };
-                return HttpResponse::InternalServerError()
-                    .json(format!("Failed to get DNS stats: {}", msg));
+    for (bin, args) in candidates {
+        if let Ok(output) = Command::new(bin).args(*args).output() {
+            if output.status.success() {
+                let stats = String::from_utf8_lossy(&output.stdout).to_string();
+                return HttpResponse::Ok().json(DnsInfo { stats });
             }
-            let stats = String::from_utf8_lossy(&o.stdout).to_string();
-            HttpResponse::Ok().json(DnsInfo { stats })
-        }
-        Err(e) => {
-            HttpResponse::InternalServerError().json(format!("Failed to get DNS stats: {}", e))
         }
     }
+
+    // Graceful fallback for containers / minimal Linux hosts without systemd-resolved
+    if let Ok(resolv_conf) = std::fs::read_to_string("/etc/resolv.conf") {
+        let lines: Vec<&str> = resolv_conf
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        let body = if lines.is_empty() {
+            "systemd-resolved is not available; /etc/resolv.conf has no active entries.".to_string()
+        } else {
+            format!(
+                "systemd-resolved is not available on this host.\n\n/etc/resolv.conf:\n{}",
+                lines.join("\n")
+            )
+        };
+        return HttpResponse::Ok().json(DnsInfo { stats: body });
+    }
+
+    HttpResponse::Ok().json(DnsInfo {
+        stats:
+            "DNS resolver statistics are unavailable on this host (systemd-resolved not running)."
+                .to_string(),
+    })
 }
 
 pub async fn flush_dns(
@@ -1556,7 +1567,12 @@ pub struct DeleteCronJobRequest {
     pub id: String,
 }
 
-pub async fn list_cron_jobs(_user: crate::auth::AuthenticatedUser) -> impl Responder {
+pub async fn list_cron_jobs(user: crate::auth::AuthenticatedUser) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
     let mut jobs: Vec<CronJob> = Vec::new();
 
     if let Ok(out) = Command::new("crontab").args(["-l"]).output() {
@@ -1685,7 +1701,12 @@ pub struct UpdateHostsRequest {
     pub content: String,
 }
 
-pub async fn get_hosts_file(_user: crate::auth::AuthenticatedUser) -> impl Responder {
+pub async fn get_hosts_file(user: crate::auth::AuthenticatedUser) -> impl Responder {
+    if user.require_operator().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
     let content = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
     let mut entries = Vec::new();
 
