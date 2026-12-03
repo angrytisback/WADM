@@ -91,6 +91,9 @@ async fn c1_viewer_blocked_from_files_and_sensitive_korgan_files_denied_for_admi
         App::new()
             .app_data(web::Data::new(user_db))
             .app_data(web::Data::new(audit_logger))
+            .app_data(web::Data::new(
+                wadm::drivers::DriverRegistry::detect_and_init(),
+            ))
             .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
     )
     .await;
@@ -403,4 +406,182 @@ async fn b11_dns_info_degrades_gracefully_without_500() {
             .is_some_and(|s| !s.is_empty()),
         "response must contain non-empty stats string"
     );
+}
+
+#[actix_web::test]
+async fn c4_cluster_privileged_endpoints_enforce_admin_and_operator_roles() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+    let cluster_db =
+        Arc::new(wadm::cluster::ClusterDatabase::new(dir.path().join("cluster.db")).expect("db"));
+    let cluster_manager = wadm::cluster::ClusterManager::new(cluster_db.clone());
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(web::Data::new(cluster_db))
+            .app_data(web::Data::new(cluster_manager))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let viewer_token = mint_wadm_token("viewer", UserRole::Viewer);
+    let operator_token = mint_wadm_token("operator", UserRole::Operator);
+    let admin_token = mint_wadm_token("admin", UserRole::Admin);
+
+    // Admin-only cluster endpoints must reject both Viewer and Operator with 403
+    for token in [&viewer_token, &operator_token] {
+        let gen_req = TestRequest::post()
+            .uri("/api/cluster/nodes/generate-token")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+            .set_json(json!({ "name": "worker-1" }))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, gen_req).await.status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let del_req = TestRequest::delete()
+            .uri("/api/cluster/nodes/node-1")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, del_req).await.status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let job_req = TestRequest::post()
+            .uri("/api/cluster/nodes/node-1/jobs")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+            .set_json(json!({ "cmd": "uptime", "description": "test" }))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, job_req).await.status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let cmd_req = TestRequest::post()
+            .uri("/api/cluster/nodes/node-1/command")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+            .set_json(json!({ "cmd": "id" }))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, cmd_req).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    // Operator+ service action on cluster node must reject Viewer with 403
+    let svc_req = TestRequest::post()
+        .uri("/api/cluster/nodes/node-1/services/nginx")
+        .insert_header((header::AUTHORIZATION, format!("Bearer {viewer_token}")))
+        .set_json(json!({ "action": "restart" }))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, svc_req).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Admin can generate a join token
+    let admin_gen = TestRequest::post()
+        .uri("/api/cluster/nodes/generate-token")
+        .insert_header((header::AUTHORIZATION, format!("Bearer {admin_token}")))
+        .set_json(json!({ "name": "worker-1" }))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, admin_gen).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[actix_web::test]
+async fn c4_db_data_and_backup_endpoints_and_service_logs_reject_viewer() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(web::Data::new(
+                wadm::drivers::DriverRegistry::detect_and_init(),
+            ))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let viewer_token = mint_wadm_token("viewer", UserRole::Viewer);
+
+    for get_uri in [
+        "/api/db/postgres/mydb/tables",
+        "/api/db/postgres/mydb/users/data",
+        "/api/db/postgres/mydb/backups",
+        "/api/db/postgres/mydb/backups/dump.sql/download",
+        "/api/services/sshd/logs",
+    ] {
+        let req = TestRequest::get()
+            .uri(get_uri)
+            .insert_header((header::AUTHORIZATION, format!("Bearer {viewer_token}")))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "Viewer must receive 403 on {get_uri}"
+        );
+    }
+
+    let query_req = TestRequest::post()
+        .uri("/api/db/postgres/mydb/query")
+        .insert_header((header::AUTHORIZATION, format!("Bearer {viewer_token}")))
+        .set_json(json!({ "query": "SELECT 1" }))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, query_req).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[actix_web::test]
+async fn b2_metrics_blocks_external_peer_and_allows_loopback() {
+    let _ = ::korgan::telemetry::init_prometheus();
+    let dir = TempDir::new().expect("tempdir");
+    let runtime = wadm::korgan::KorganRuntime::start_with_data_dir(dir.path().to_path_buf())
+        .await
+        .expect("start korgan runtime");
+    let bridge = wadm::korgan::KorganBridge::new(&runtime.state()).expect("build bridge");
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(bridge))
+            .configure(wadm::korgan::bridge::configure_routes),
+    )
+    .await;
+
+    let external_peer: SocketAddr = "203.0.113.10:44444".parse().expect("external ip");
+    let ext_req = TestRequest::get()
+        .uri("/metrics")
+        .peer_addr(external_peer)
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, ext_req).await.status(),
+        StatusCode::FORBIDDEN,
+        "/metrics must reject non-loopback peers with 403"
+    );
+
+    let loopback_peer: SocketAddr = "127.0.0.1:44444".parse().expect("loopback ip");
+    let local_req = TestRequest::get()
+        .uri("/metrics")
+        .peer_addr(loopback_peer)
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, local_req).await.status(),
+        StatusCode::OK,
+        "/metrics must allow loopback peers"
+    );
+
+    runtime.shutdown().await;
 }
