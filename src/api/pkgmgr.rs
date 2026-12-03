@@ -2,6 +2,7 @@ use actix_web::{web, HttpResponse, Responder};
 use log::info;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -51,37 +52,65 @@ pub fn detect_manager() -> ManagerType {
     }
 }
 
+/// Set while a background refresh of [`UPGRADABLE_CACHE`] is running, so concurrent
+/// callers never start more than one package-manager query.
+static UPGRADABLE_REFRESHING: AtomicBool = AtomicBool::new(false);
+
+/// Returns the number of upgradable packages without ever blocking the caller.
+///
+/// This is called from async contexts, including the single-threaded runtime the
+/// agent runs on, where `tokio::task::block_in_place` panics. A stale value is
+/// therefore returned immediately and refreshed on a dedicated thread.
 pub fn count_upgradable_packages() -> u32 {
     const TTL: Duration = Duration::from_secs(300); // 5-minute cache
-    if let Ok(cache) = UPGRADABLE_CACHE.lock() {
-        if cache.1.elapsed() < TTL {
-            return cache.0;
-        }
-    }
-
-    let registry = DriverRegistry::detect_and_init();
-    let count = match tokio::runtime::Handle::try_current() {
-        Ok(handle) => tokio::task::block_in_place(|| {
-            handle.block_on(async {
-                registry
-                    .package_manager
-                    .check_updates()
-                    .await
-                    .map(|pkgs| pkgs.len() as u32)
-                    .unwrap_or(0)
-            })
-        }),
-        Err(_) => {
-            // When not in a tokio runtime context (e.g. testing)
-            0
+    let (cached, fresh) = match UPGRADABLE_CACHE.lock() {
+        Ok(cache) => (cache.0, cache.1.elapsed() < TTL),
+        Err(poisoned) => {
+            let cache = poisoned.into_inner();
+            (cache.0, cache.1.elapsed() < TTL)
         }
     };
-
-    if let Ok(mut cache) = UPGRADABLE_CACHE.lock() {
-        *cache = (count, Instant::now());
+    if fresh {
+        return cached;
     }
 
-    count
+    if !UPGRADABLE_REFRESHING.swap(true, Ordering::AcqRel) {
+        let spawned = std::thread::Builder::new()
+            .name("upgradable-refresh".into())
+            .spawn(|| {
+                refresh_upgradable_cache();
+                UPGRADABLE_REFRESHING.store(false, Ordering::Release);
+            });
+        if let Err(e) = spawned {
+            log::warn!("Could not start upgradable package refresh: {}", e);
+            UPGRADABLE_REFRESHING.store(false, Ordering::Release);
+        }
+    }
+    cached
+}
+
+fn refresh_upgradable_cache() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            log::warn!("Could not build runtime for package refresh: {}", e);
+            return;
+        }
+    };
+    let registry = DriverRegistry::detect_and_init();
+    let result = rt.block_on(registry.package_manager.check_updates());
+    let mut cache = UPGRADABLE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match result {
+        Ok(pkgs) => *cache = (pkgs.len() as u32, Instant::now()),
+        Err(e) => {
+            // Keep the previous count but back off until the TTL expires again.
+            log::debug!("Upgradable package refresh failed: {}", e);
+            cache.1 = Instant::now();
+        }
+    }
 }
 
 pub async fn list_packages(registry: web::Data<DriverRegistry>) -> impl Responder {
@@ -482,5 +511,18 @@ mod tests {
         assert!(!is_valid_package_name("nginx | bash"));
         assert!(!is_valid_package_name("package`whoami`"));
         assert!(!is_valid_package_name("pkg name"));
+    }
+
+    /// Regression: the cluster agent runs on a single-threaded runtime, where the
+    /// old `block_in_place` implementation panicked on the first stats request.
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_count_upgradable_packages_does_not_panic_on_current_thread_runtime() {
+        invalidate_upgradable_cache();
+        let started = Instant::now();
+        let _ = count_upgradable_packages();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the call must return immediately and refresh in the background"
+        );
     }
 }

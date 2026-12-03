@@ -216,8 +216,17 @@ async fn handle_rpc(
 ) -> (Option<serde_json::Value>, Option<String>) {
     match method {
         "get_stats" => {
-            let stats = collect_metrics_snapshot(&app_state.sys, &app_state.networks);
-            (Some(serde_json::to_value(stats).unwrap_or_default()), None)
+            // Metric collection shells out and takes locks; keep it off the agent's
+            // single-threaded runtime so tunnel pings are not starved.
+            let state = app_state.clone();
+            match tokio::task::spawn_blocking(move || {
+                collect_metrics_snapshot(&state.sys, &state.networks)
+            })
+            .await
+            {
+                Ok(stats) => (Some(serde_json::to_value(stats).unwrap_or_default()), None),
+                Err(e) => (None, Some(format!("Stats collection failed: {}", e))),
+            }
         }
         "get_system_info" => {
             let (cpu_count, total_memory, used_memory, total_swap, used_swap) = {

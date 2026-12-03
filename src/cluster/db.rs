@@ -150,6 +150,47 @@ impl ClusterDatabase {
         }
     }
 
+    /// Read-only variant of [`Self::validate_and_consume_join_token`]: reports whether
+    /// the token could still be used to join, without consuming it.
+    pub fn is_join_token_valid(&self, token: &str) -> Result<bool, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT expires_at, used FROM node_join_tokens WHERE token = ?1")?;
+        let mut rows = stmt.query(params![token])?;
+        let Some(row) = rows.next()? else {
+            return Ok(false);
+        };
+        let expires_at_str: String = row.get(0)?;
+        let used: i32 = row.get(1)?;
+        if used != 0 {
+            return Ok(false);
+        }
+        Ok(DateTime::parse_from_rfc3339(&expires_at_str)
+            .map(|exp| Utc::now() <= exp.with_timezone(&Utc))
+            .unwrap_or(false))
+    }
+
+    /// Refreshes the descriptive fields of an already authenticated node without
+    /// touching its stored credential.
+    pub fn update_node_metadata(
+        &self,
+        id: &str,
+        name: &str,
+        hostname: &str,
+        ip_address: &str,
+        version: &str,
+        specs: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE nodes SET name = ?1, hostname = ?2, ip_address = ?3, version = ?4,
+             specs = ?5, status = 'online', last_heartbeat = ?6 WHERE id = ?7",
+            params![name, hostname, ip_address, version, specs, &now, id],
+        )?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn register_or_update_node(
         &self,
@@ -423,6 +464,54 @@ mod tests {
         let past_exp = Utc::now() - Duration::hours(1);
         db.create_join_token(expired_token, past_exp).unwrap();
         assert!(!db.validate_and_consume_join_token(expired_token).unwrap());
+    }
+
+    #[test]
+    fn test_is_join_token_valid_does_not_consume() {
+        let db = ClusterDatabase::new_in_memory().unwrap();
+        db.create_join_token("peek-token", Utc::now() + Duration::hours(1))
+            .unwrap();
+        assert!(db.is_join_token_valid("peek-token").unwrap());
+        assert!(db.is_join_token_valid("peek-token").unwrap());
+        assert!(db.validate_and_consume_join_token("peek-token").unwrap());
+        assert!(!db.is_join_token_valid("peek-token").unwrap());
+        assert!(!db.is_join_token_valid("unknown").unwrap());
+        db.create_join_token("old", Utc::now() - Duration::hours(1))
+            .unwrap();
+        assert!(!db.is_join_token_valid("old").unwrap());
+    }
+
+    #[test]
+    fn test_update_node_metadata_keeps_credential() {
+        let db = ClusterDatabase::new_in_memory().unwrap();
+        let hash = hash_node_token("secret");
+        let node = db
+            .register_or_update_node(
+                None,
+                "worker-1",
+                "agent-host",
+                "1.1.1.1",
+                &hash,
+                "0.1",
+                "{}",
+            )
+            .unwrap();
+        db.update_node_metadata(
+            &node.id,
+            "real-name",
+            "real-host",
+            "2.2.2.2",
+            "0.98.0",
+            "{}",
+        )
+        .unwrap();
+        let found = db.get_node_by_auth_token_hash(&hash).unwrap().unwrap();
+        assert_eq!(
+            found.id, node.id,
+            "credential must still resolve to the node"
+        );
+        assert_eq!(found.name, "real-name");
+        assert_eq!(found.hostname, "real-host");
     }
 
     #[test]

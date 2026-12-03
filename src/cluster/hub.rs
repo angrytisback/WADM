@@ -63,6 +63,14 @@ impl ClusterManager {
         }
     }
 
+    /// Whether `token` is either a known node credential or an unused, unexpired join
+    /// token. Used to refuse the WebSocket upgrade for garbage tokens.
+    pub fn is_token_acceptable(&self, token: &str) -> bool {
+        let hash = hash_node_token(token);
+        matches!(self.db.get_node_by_auth_token_hash(&hash), Ok(Some(_)))
+            || matches!(self.db.is_join_token_valid(token), Ok(true))
+    }
+
     pub async fn is_node_connected(&self, node_id: &str) -> bool {
         let nodes = self.active_nodes.read().await;
         nodes.contains_key(node_id)
@@ -209,6 +217,22 @@ impl ClusterManager {
                                 specs,
                                 token,
                             } => {
+                                // The tunnel URL already authenticated this session (and
+                                // may have consumed a one-time join token). Treat the
+                                // handshake as a metadata update; re-validating the
+                                // consumed token would wrongly disconnect the agent and
+                                // register the node twice.
+                                if let Some(ref node) = authenticated_node {
+                                    let _ = self.db.update_node_metadata(
+                                        &node.id,
+                                        &name,
+                                        &hostname,
+                                        &client_ip,
+                                        &version,
+                                        &specs.to_json_string(),
+                                    );
+                                    continue;
+                                }
                                 let token_hash = hash_node_token(&token);
                                 let mut resolved_node = None;
 

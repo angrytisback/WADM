@@ -246,6 +246,17 @@ pub async fn tunnel_handler(
         }
     }
 
+    // A token that was supplied up front but is neither a node credential nor a live
+    // join token is rejected before the connection is upgraded.
+    if let Some(ref token) = initial_token {
+        if !cluster_manager.is_token_acceptable(token) {
+            log::warn!("Rejected cluster tunnel from {}: invalid token", client_ip);
+            return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
+                "error": "Invalid or expired cluster token"
+            })));
+        }
+    }
+
     let (res, session, msg_stream) = actix_ws::handle(&req, stream)?;
 
     let manager_clone = cluster_manager.get_ref().clone();
