@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { useAuth } from './AuthContext';
 
 interface TerminalContextType {
-    status: 'connecting' | 'connected' | 'disconnected' | 'forbidden' | 'failed';
+    status: 'idle' | 'connecting' | 'connected' | 'disconnected' | 'forbidden' | 'failed';
     xterm: XTerm | null;
     fitAddon: FitAddon | null;
     connect: () => void;
@@ -17,7 +17,7 @@ const TerminalContext = createContext<TerminalContextType | undefined>(undefined
 export function TerminalProvider({ children }: { children: React.ReactNode }) {
     const { token } = useAuth();
     const tokenRef = useRef<string | null>(token);
-    const [status, setStatus] = useState<TerminalContextType['status']>('disconnected');
+    const [status, setStatus] = useState<TerminalContextType['status']>('idle');
     const [xterm, setXterm] = useState<XTerm | null>(null);
     const [fitAddon, setFitAddon] = useState<FitAddon | null>(null);
 
@@ -89,7 +89,6 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                 giveUp('Access Denied: Developer Mode is disabled in Settings.', 'forbidden');
                 return;
             }
-            setStatus('disconnected');
             failedAttemptsRef.current = opened ? 0 : failedAttemptsRef.current + 1;
 
             const scheduleRetry = () => {
@@ -97,6 +96,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                     giveUp('Could not connect to the terminal. Use Reconnect to try again.', 'failed');
                     return;
                 }
+                setStatus('disconnected');
                 if (xtermRef.current) xtermRef.current.writeln('\r\n\x1b[33mConnection lost. Retrying in 3 seconds...\x1b[0m');
                 reconnectTimeoutRef.current = window.setTimeout(() => {
                     doConnect();
@@ -121,9 +121,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
                 .catch(scheduleRetry);
         };
 
-        ws.onerror = () => {
-            setStatus('disconnected');
-        };
+        // `onclose` always follows `onerror` and decides what happens next.
+        ws.onerror = () => {};
     }, []);
 
     // When Developer Mode is switched on in Settings, drop the stale "forbidden" state and
@@ -133,7 +132,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             const detail = (event as CustomEvent<{ developer_mode?: boolean }>).detail;
             if (detail?.developer_mode) {
                 failedAttemptsRef.current = 0;
-                setStatus((prev) => (prev === 'forbidden' || prev === 'failed' ? 'disconnected' : prev));
+                setStatus((prev) => (prev === 'forbidden' || prev === 'failed' ? 'idle' : prev));
                 if (xtermRef.current) xtermRef.current.clear();
             }
         };
@@ -143,7 +142,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
     const reconnect = useCallback(() => {
         failedAttemptsRef.current = 0;
-        setStatus('disconnected');
+        setStatus('idle');
     }, []);
 
     useEffect(() => {

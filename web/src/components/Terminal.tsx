@@ -15,8 +15,8 @@ export default function Terminal({ visible }: { visible: boolean }) {
             // This is the most reliable way to fix the "black screen" in dynamic layouts
             xterm.open(terminalRef.current);
             
-            // Reconnect if completely stopped and not forbidden
-            if (status === 'disconnected') {
+            // Start a session when idle (first open, or after Reconnect / Developer Mode change)
+            if (status === 'idle') {
                 connect();
             }
 
