@@ -711,3 +711,20 @@ async fn test_rbac_admin_still_reaches_privileged_endpoints() {
     let status = status_for(&app, "POST", "/api/cluster/nodes/generate-token", None, &harness.admin_token).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[actix_web::test]
+async fn test_app_status_readable_by_viewer_without_secrets() {
+    let harness = TestHarness::new();
+    let app = harness.create_service().await;
+    let (status, text) =
+        status_text(&app, "GET", "/api/apps/status", None, &harness.viewer_token).await;
+    assert_eq!(status, StatusCode::OK, "viewer must read app status: {text}");
+    let parsed: Value = serde_json::from_str(&text).expect("status JSON");
+    let entries = parsed.as_array().expect("array of app statuses");
+    assert!(!entries.is_empty());
+    assert!(entries.iter().all(|e| e.get("installed").is_some() && e.get("id").is_some()));
+    assert!(
+        !text.contains("credentials"),
+        "status endpoint must not leak credentials: {text}"
+    );
+}

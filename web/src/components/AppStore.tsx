@@ -52,44 +52,36 @@ export const AppStore: React.FC = () => {
   const { trackJob } = useJobs();
   const { canOperate, isAdmin } = useAuth();
 
-  const checkAppStatus = useCallback(async (appId: string): Promise<AppStatus> => {
-    try {
-      const res = await fetch(`/api/apps/${appId}/credentials`);
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          installed: Boolean(data.installed),
-          access_url: data.access_url ?? null,
-          access_mode: data.access_mode ?? null,
-          internal_port: data.internal_port ?? null,
-        };
-      }
-    } catch {
-      // ignore
-    }
-    return { installed: false };
-  }, []);
-
   const fetchApps = useCallback(async () => {
     try {
-      const res = await fetch('/api/apps');
-      if (!res.ok) throw new Error('Failed to fetch apps');
-      const data: AppTemplate[] = await res.json();
+      const [appsRes, statusRes] = await Promise.all([
+        fetch('/api/apps'),
+        fetch('/api/apps/status'),
+      ]);
+      if (!appsRes.ok) throw new Error('Failed to fetch apps');
+      const data: AppTemplate[] = await appsRes.json();
       setApps(data);
 
-      // Query every app's status in parallel instead of one request after another.
-      const statuses = await Promise.all(data.map((app) => checkAppStatus(app.id)));
+      // One request for every app's install state (readable by all roles).
       const newStatusMap: Record<string, AppStatus> = {};
-      data.forEach((app, i) => {
-        newStatusMap[app.id] = statuses[i];
-      });
+      if (statusRes.ok) {
+        const statuses: Array<AppStatus & { id: string }> = await statusRes.json();
+        statuses.forEach((st) => {
+          newStatusMap[st.id] = {
+            installed: Boolean(st.installed),
+            access_url: st.access_url ?? null,
+            access_mode: st.access_mode ?? null,
+            internal_port: st.internal_port ?? null,
+          };
+        });
+      }
       setStatusMap(newStatusMap);
     } catch {
       addToast('Failed to fetch apps', 'error');
     } finally {
       setLoading(false);
     }
-  }, [addToast, checkAppStatus]);
+  }, [addToast]);
 
   useEffect(() => {
     fetchApps();
@@ -144,12 +136,9 @@ export const AppStore: React.FC = () => {
         }
         addToast(typeof data === 'string' ? data : `${appName} deployment started`, 'success');
 
-        // Update status map
-        const status = await checkAppStatus(appId);
-        setStatusMap((prev) => ({ ...prev, [appId]: status }));
-
-        // Show credentials modal
-        showCredentials(appId, appName);
+        // Refresh install state, then show the credentials modal (Admin only)
+        await fetchApps();
+        if (isAdmin()) showCredentials(appId, appName);
       } else {
         const errorMsg = data?.message || data?.error || (typeof data === 'string' ? data : `Failed to install ${appName}`);
         addToast(errorMsg, 'error');

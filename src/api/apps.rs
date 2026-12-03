@@ -106,6 +106,68 @@ pub struct AppCredentialsResponse {
     pub internal_port: Option<u16>,
 }
 
+/// Reverse-proxy access info (url, mode, internal port) for an installed app.
+fn route_access_info(
+    proxy_db: &ProxyDatabase,
+    id: &str,
+) -> (Option<String>, Option<String>, Option<u16>) {
+    match proxy_db.get_route_by_app_id(id) {
+        Ok(Some(route)) => {
+            let port = route
+                .target_url
+                .rsplit(':')
+                .next()
+                .and_then(|p| p.parse::<u16>().ok());
+            if let Some(ref d) = route.domain {
+                (
+                    Some(format!("https://{}", d)),
+                    Some("subdomain".to_string()),
+                    port,
+                )
+            } else if let Some(ref p) = route.path_prefix {
+                (Some(p.clone()), Some("path".to_string()), port)
+            } else {
+                (None, None, port)
+            }
+        }
+        _ => (None, None, None),
+    }
+}
+
+#[derive(Serialize)]
+pub struct AppStatusEntry {
+    pub id: String,
+    pub installed: bool,
+    pub access_url: Option<String>,
+    pub access_mode: Option<String>,
+    pub internal_port: Option<u16>,
+}
+
+/// Install state of every catalog app in one request. Unlike `/credentials`
+/// this carries no secrets, so any authenticated role may read it.
+pub async fn list_app_status(proxy_db: web::Data<Arc<ProxyDatabase>>) -> impl Responder {
+    let apps_dir = get_apps_dir();
+    let entries: Vec<AppStatusEntry> = get_app_templates()
+        .into_iter()
+        .map(|t| {
+            let installed = apps_dir.join(&t.id).join("docker-compose.yml").exists();
+            let (access_url, access_mode, internal_port) = if installed {
+                route_access_info(&proxy_db, &t.id)
+            } else {
+                (None, None, None)
+            };
+            AppStatusEntry {
+                id: t.id,
+                installed,
+                access_url,
+                access_mode,
+                internal_port,
+            }
+        })
+        .collect();
+    HttpResponse::Ok().json(entries)
+}
+
 pub async fn get_app_credentials(
     user: AuthenticatedUser,
     audit: web::Data<Arc<AuditLogger>>,
@@ -135,28 +197,7 @@ pub async fn get_app_credentials(
     let compose_file = apps_dir.join(&id).join("docker-compose.yml");
     let installed = compose_file.exists();
 
-    // Query reverse proxy route for access info
-    let (access_url, access_mode, internal_port) = match proxy_db.get_route_by_app_id(&id) {
-        Ok(Some(route)) => {
-            let port = route
-                .target_url
-                .rsplit(':')
-                .next()
-                .and_then(|p| p.parse::<u16>().ok());
-            if let Some(ref d) = route.domain {
-                (
-                    Some(format!("https://{}", d)),
-                    Some("subdomain".to_string()),
-                    port,
-                )
-            } else if let Some(ref p) = route.path_prefix {
-                (Some(p.clone()), Some("path".to_string()), port)
-            } else {
-                (None, None, port)
-            }
-        }
-        _ => (None, None, None),
-    };
+    let (access_url, access_mode, internal_port) = route_access_info(&proxy_db, &id);
 
     audit.log(
         &user.username,

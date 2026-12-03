@@ -86,6 +86,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.service(web::resource("/system/disks").route(web::get().to(system::get_disk_partitions)));
 
     cfg.service(web::resource("/apps").route(web::get().to(apps::list_apps)));
+    cfg.service(web::resource("/apps/status").route(web::get().to(apps::list_app_status)));
     cfg.service(web::resource("/apps/install").route(web::post().to(apps::install_app)));
     cfg.service(
         web::resource("/apps/{id}/credentials").route(web::get().to(apps::get_app_credentials)),
