@@ -11,6 +11,50 @@ use std::sync::{Mutex, RwLock};
 use super::models::{User, UserRole};
 use crate::drivers::error::AppError;
 
+/// Minimum password length (in characters) for panel accounts.
+pub const MIN_PASSWORD_LEN: usize = 12;
+const MAX_PASSWORD_LEN: usize = 128;
+
+/// Very common passwords that satisfy the length rule but fall to the first guess.
+const COMMON_PASSWORDS: [&str; 12] = [
+    "password1234",
+    "123456789012",
+    "qwertyuiop12",
+    "administrator",
+    "adminadminadmin",
+    "passwordpassword",
+    "changemechangeme",
+    "letmeinletmein",
+    "welcome12345",
+    "iloveyou1234",
+    "1234567890123",
+    "abcdefghijkl",
+];
+
+/// Password policy shared by user creation, password changes and first-time setup.
+pub fn validate_password(username: &str, password: &str) -> Result<(), AppError> {
+    let len = password.chars().count();
+    if len < MIN_PASSWORD_LEN {
+        return Err(AppError::InvalidInput(format!(
+            "Password must be at least {} characters long",
+            MIN_PASSWORD_LEN
+        )));
+    }
+    if len > MAX_PASSWORD_LEN {
+        return Err(AppError::InvalidInput(format!(
+            "Password must be at most {} characters long",
+            MAX_PASSWORD_LEN
+        )));
+    }
+    let lowered = password.to_lowercase();
+    if lowered == username.to_lowercase() || COMMON_PASSWORDS.contains(&lowered.as_str()) {
+        return Err(AppError::InvalidInput(
+            "Password is too easy to guess; choose a less common one".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub struct UserDatabase {
     conn: Mutex<Connection>,
     revoked_tokens_cache: RwLock<HashMap<String, i64>>,
@@ -182,7 +226,7 @@ impl UserDatabase {
         let (user, password_hash) = {
             let conn = self.conn.lock().unwrap();
             let mut stmt = conn
-                .prepare("SELECT id, username, password_hash, role, created_at FROM users WHERE username = ?1")
+                .prepare("SELECT id, username, password_hash, role, created_at FROM users WHERE username = ?1 COLLATE NOCASE ORDER BY (username = ?1) DESC LIMIT 1")
                 .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
 
             let res = stmt.query_row(params![username], |row| {
@@ -229,7 +273,8 @@ impl UserDatabase {
         password: &str,
         role: UserRole,
     ) -> Result<User, AppError> {
-        let username_clean = username.trim();
+        let username_clean = username.trim().to_lowercase();
+        let username_clean = username_clean.as_str();
         if username_clean.len() < 3 || username_clean.len() > 32 {
             return Err(AppError::InvalidInput(
                 "Username must be between 3 and 32 characters".to_string(),
@@ -246,11 +291,7 @@ impl UserDatabase {
             ));
         }
 
-        if password.len() < 6 {
-            return Err(AppError::InvalidInput(
-                "Password must be at least 6 characters long".to_string(),
-            ));
-        }
+        validate_password(username_clean, password)?;
 
         let salt = SaltString::generate(&mut OsRng);
         let password_hash = Argon2::default()
@@ -260,6 +301,21 @@ impl UserDatabase {
 
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
+
+        // Usernames are case-insensitive: "Admin" and "admin" are the same account.
+        let taken: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = ?1)",
+                params![username_clean],
+                |row| row.get(0),
+            )
+            .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
+        if taken {
+            return Err(AppError::InvalidInput(format!(
+                "Username '{}' already exists",
+                username_clean
+            )));
+        }
 
         let res = conn.execute(
             "INSERT INTO users (username, password_hash, role, created_at)
@@ -319,7 +375,7 @@ impl UserDatabase {
     pub fn get_user_by_username(&self, username: &str) -> Result<Option<User>, AppError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
-            .prepare("SELECT id, username, role, created_at FROM users WHERE username = ?1")
+            .prepare("SELECT id, username, role, created_at FROM users WHERE username = ?1 COLLATE NOCASE ORDER BY (username = ?1) DESC LIMIT 1")
             .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
 
         let mut rows = stmt
@@ -396,12 +452,6 @@ impl UserDatabase {
     }
 
     pub fn update_password(&self, id: i64, new_password: &str) -> Result<(), AppError> {
-        if new_password.len() < 6 {
-            return Err(AppError::InvalidInput(
-                "Password must be at least 6 characters long".to_string(),
-            ));
-        }
-
         let username: String = {
             let conn = self.conn.lock().unwrap();
             conn.query_row(
@@ -411,6 +461,7 @@ impl UserDatabase {
             )
             .map_err(|_| AppError::NotFound(format!("User with id {} not found", id)))?
         };
+        validate_password(&username, new_password)?;
 
         let salt = SaltString::generate(&mut OsRng);
         let password_hash = Argon2::default()
@@ -593,13 +644,13 @@ mod tests {
 
         // Create user
         let user = db
-            .create_user("operator_test", "supersecret", UserRole::Operator)
+            .create_user("operator_test", "SuperSecret-Pass1", UserRole::Operator)
             .unwrap();
         assert_eq!(user.username, "operator_test");
         assert_eq!(user.role, UserRole::Operator);
 
         // Authenticate success
-        let auth_res = db.authenticate("operator_test", "supersecret");
+        let auth_res = db.authenticate("operator_test", "SuperSecret-Pass1");
         assert!(auth_res.is_ok());
         assert_eq!(auth_res.unwrap().username, "operator_test");
 
@@ -622,7 +673,7 @@ mod tests {
 
         // Create second admin and test admin demote safeguard
         let admin2 = db
-            .create_user("admin2", "secret22", UserRole::Admin)
+            .create_user("admin2", "Secret22-Longer!", UserRole::Admin)
             .unwrap();
         assert_eq!(db.count_admins().unwrap(), 2);
         // Demoting one admin succeeds
@@ -670,7 +721,7 @@ mod tests {
         let db = UserDatabase::new_in_memory().unwrap();
         let now = Utc::now().timestamp();
         let user = db
-            .create_user("bob", "password123", UserRole::Viewer)
+            .create_user("bob", "Password123-xyz", UserRole::Viewer)
             .unwrap();
 
         let token_iat = (now - 5) as usize;
@@ -682,9 +733,43 @@ mod tests {
 
         // Deleting user also revokes active tokens
         let _admin = db
-            .create_user("admin", "admin123", UserRole::Admin)
+            .create_user("admin", "Admin123-Longer!", UserRole::Admin)
             .unwrap();
         db.delete_user(user.id).unwrap();
         assert!(db.is_token_revoked("bob_hash2", "bob", token_iat));
+    }
+
+    #[test]
+    fn test_password_policy() {
+        assert!(validate_password("bob", "short-pass").is_err());
+        assert!(validate_password("bob", "elevenchars").is_err());
+        assert!(validate_password("bob", "twelve-chars").is_ok());
+        assert!(
+            validate_password("bob", "Password1234").is_err(),
+            "common password"
+        );
+        assert!(validate_password("a-very-long-username", "A-Very-Long-Username").is_err());
+        assert!(validate_password("bob", &"x".repeat(129)).is_err());
+        // length counts characters, not bytes
+        assert!(validate_password("bob", "çğüşöçğüşöçğ").is_ok());
+    }
+
+    #[test]
+    fn test_usernames_are_case_insensitive() {
+        let db = UserDatabase::new_in_memory().unwrap();
+        let u = db
+            .create_user("MixedCase", "A-Strong-Passphrase-1", UserRole::Viewer)
+            .unwrap();
+        assert_eq!(u.username, "mixedcase", "stored lowercase");
+        assert!(db
+            .create_user("MIXEDCASE", "A-Strong-Passphrase-2", UserRole::Viewer)
+            .is_err());
+        let ok = db
+            .authenticate("MIXEDcase", "A-Strong-Passphrase-1")
+            .unwrap();
+        assert_eq!(ok.username, "mixedcase");
+        assert!(db.get_user_by_username("MixedCase").unwrap().is_some());
+        assert!(db.update_password(u.id, "short").is_err());
+        db.update_password(u.id, "Another-Passphrase-3").unwrap();
     }
 }

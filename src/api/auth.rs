@@ -485,6 +485,14 @@ pub async fn confirm_setup(
         return HttpResponse::Conflict().json(SETUP_BLOCKED_MESSAGE);
     }
 
+    if let Err(e) = crate::auth::validate_password("admin", &body.password) {
+        let msg = match e {
+            crate::drivers::error::AppError::InvalidInput(m) => m,
+            other => other.to_string(),
+        };
+        return HttpResponse::BadRequest().json(msg);
+    }
+
     let secret_bytes = match Secret::Encoded(body.secret.clone()).to_bytes() {
         Ok(b) => b,
         Err(_) => return HttpResponse::BadRequest().json("Invalid secret format"),
@@ -1000,7 +1008,7 @@ mod tests {
         let audit = std::sync::Arc::new(crate::audit::AuditLogger::new_in_memory().unwrap());
 
         let user = user_db
-            .create_user("charlie", "password123", UserRole::Viewer)
+            .create_user("charlie", "Password123-xyz", UserRole::Viewer)
             .unwrap();
         let expiration = Utc::now().timestamp() + 3600;
         let claims = Claims {
