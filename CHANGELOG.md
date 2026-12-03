@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- File API: paths are normalised and checked per component (`//etc/x`, `/./etc/x` no longer bypass the denylist); shell start-up files are write-protected; deleting the data directory or protected files is refused.
+- First-run setup requires a one-time setup token (`WADM_SETUP_TOKEN` / `.wadm_setup_token`).
+- Login rate limit is keyed by `(username, IP)` and counts only failures; passwords must be at least 12 characters; usernames are lower-case and unique case-insensitively.
+- Cluster tunnel upgrades only after the token is validated.
+
+### Fixed
+- Agent no longer panics under the current-thread runtime; blocking work uses `spawn_blocking`.
+- App Store: failed deployments roll back routes/credentials/directories, ports are reserved under one lock, uninstall supports `force`.
+- Package/dependency installs refresh the package index first; cron endpoints use the real crontab with validation and proper errors.
+- SSL: generating or uploading a certificate (including Let's Encrypt) no longer enables HTTPS by itself; hostnames are validated.
+- Terminal: no reconnect loop on denial, WebSocket subprotocol is echoed, Reconnect button added.
+- `wadm-config.json` is stored in the data directory; unknown `/api/*` routes return JSON 404.
+
+### Added
+- Docker CLI + compose plugin in the runtime image; `DOCKER_GID` / `group_add` support.
+- `WADM_PUBLIC_URL`, `WADM_ACME_DIRECTORY_URL`, `WADM_ACME_CA_FILE` environment variables.
+- GPU monitor page (power draw), mailserver & webmail app template.
+- `docs/KAPANIS_RAPORU.md`: review closing document with verification summary and remaining gaps.
+
+### Changed
+- Setup, user management, system management and server-status UI strings are now English.
+
+---
+
 ## [0.96.0] - 2026-09-23
 
 ### Added

@@ -189,6 +189,21 @@ docker run -d \
 
 > **Note:** WADM manages host-level system resources (CPU, RAM, Docker, storage). Running with `--pid=host`, `--network=host`, and mounting the Docker socket allows the containerized binary to inspect host processes and container topologies.
 
+### Configuration (environment variables)
+
+| Variable | Purpose |
+|---|---|
+| `WADM_PORT` | Panel port (default `8168`). |
+| `WADM_DATA_DIR` | Data directory (databases, certificates, `wadm-config.json`). Defaults to `/var/lib/wadm`, otherwise `./data`. |
+| `WADM_SETUP_TOKEN` | One-time first-run token (>= 16 chars). If unset, one is generated and logged. |
+| `WADM_PUBLIC_URL` | Public base URL (e.g. `https://wadm.example.com`) used to build cluster join commands instead of the request `Host`. |
+| `WADM_TRUST_PROXY` | Set to `1`/`true` **only** behind a reverse proxy that overwrites `X-Forwarded-For`. Off by default so clients cannot spoof their IP to dodge the login rate limiter or forge audit-log addresses. When on, the right-most entry is used. Behind Docker's default bridge every client appears as the gateway IP, so leave it off unless a trusted proxy sits in front. |
+| `DOCKER_GID` | Group id of `/var/run/docker.sock` on the host; `docker-compose.yml` passes it via `group_add` so the non-root panel user can reach Docker. |
+| `WADM_ACME_STAGING` | Set to `1` to use the Let's Encrypt staging directory. |
+| `WADM_ACME_DIRECTORY_URL` / `WADM_ACME_CA_FILE` | Point ACME at a private CA such as Pebble and trust its root certificate (testing). |
+
+Passwords must be at least 12 characters; panel usernames are stored lower-case and are unique case-insensitively. Issuing or uploading a certificate never switches the panel to HTTPS by itself: use **Enable HTTPS** and restart WADM.
+
 ### Building from Source
 
 #### Prerequisites
@@ -223,7 +238,7 @@ First-time setup is protected by a one-time **setup token** so that nobody who m
 - **Password Hashing:** Passwords are verified using Argon2id with cryptographically random salts.
 - **Two-Factor Authentication:** TOTP (RFC 6238) enforced across all administrative accounts.
 - **Session Tokens:** Dynamically generated 256-bit JWT secret saved to `.wadm_jwt_secret` with mode `0o600`.
-- **Brute-Force Protection:** In-memory rate limiter enforcing a maximum of 5 failed login attempts per minute per IP address.
+- **Brute-Force Protection:** In-memory rate limiter counting only failed logins per (username, IP) pair, plus a wider per-IP ceiling; a successful login resets the counter.
 
 ### Filesystem Sandboxing
 All file manager and editor endpoints validate paths against strict security guards:
