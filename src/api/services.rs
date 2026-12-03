@@ -184,8 +184,25 @@ pub async fn control_service(
     }
 }
 
-pub async fn get_service_logs(path: web::Path<String>) -> impl Responder {
+pub async fn get_service_logs(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    path: web::Path<String>,
+) -> impl Responder {
     let service_name = path.into_inner();
+
+    // Service journals routinely contain tokens, IPs and stack traces.
+    if user.require_operator().is_err() {
+        audit.log_denied(
+            &user,
+            "SERVICE_LOGS",
+            Some(&service_name),
+            Some("Requires Operator or Admin role"),
+        );
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
 
     if !is_valid_service_name(&service_name) {
         return HttpResponse::BadRequest().json("Invalid service name");

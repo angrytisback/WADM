@@ -656,6 +656,7 @@ async fn test_rbac_privileged_endpoints_reject_viewer() {
         ("GET", "/api/audit-logs", None),
         ("GET", "/api/system/users", None),
         ("GET", "/api/system/groups", None),
+        ("GET", "/api/services/ssh/logs", None),
         ("POST", "/api/cluster/nodes/generate-token", None),
         ("DELETE", "/api/cluster/nodes/node-1", None),
         ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
