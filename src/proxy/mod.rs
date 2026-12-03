@@ -15,6 +15,14 @@ use crate::drivers::error::AppError;
 #[folder = "web/dist/"]
 pub struct Asset;
 
+/// CSP for the panel's own UI document only (never applied to proxied apps).
+/// Inline styles are used throughout the React UI, hence `style-src 'unsafe-inline'`;
+/// scripts are restricted to same-origin bundles.
+pub const PANEL_CSP: &str =
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; \
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 pub fn serve_embedded_asset(path: &str) -> HttpResponse {
     let clean_path = path.trim_start_matches('/');
     let target = if clean_path.is_empty() {
@@ -31,6 +39,7 @@ pub fn serve_embedded_asset(path: &str) -> HttpResponse {
             resp.insert_header(("Cache-Control", "public, max-age=31536000, immutable"));
         } else if target == "index.html" {
             resp.insert_header(("Cache-Control", "no-cache, must-revalidate"));
+            resp.insert_header(("Content-Security-Policy", PANEL_CSP));
         }
         resp.body(file.data.into_owned())
     } else if let Some(index) = Asset::get("index.html") {
@@ -38,6 +47,7 @@ pub fn serve_embedded_asset(path: &str) -> HttpResponse {
         HttpResponse::Ok()
             .content_type("text/html; charset=utf-8")
             .insert_header(("Cache-Control", "no-cache, must-revalidate"))
+            .insert_header(("Content-Security-Policy", PANEL_CSP))
             .body(index.data.into_owned())
     } else {
         HttpResponse::NotFound().body("WADM Web assets not found in binary.")

@@ -44,6 +44,58 @@ impl LogStore {
 
 pub struct GlobalLogger {
     pub store: &'static LogStore,
+    pub filter: LogFilter,
+}
+
+/// Minimal `RUST_LOG`-style filter: `info`, `debug,sqlx=warn`, `wadm::api=trace`.
+/// The default level is `info`; `sqlx` is kept at `warn` unless explicitly
+/// configured, because its per-statement DEBUG output floods the console.
+#[derive(Debug, Clone)]
+pub struct LogFilter {
+    default: log::LevelFilter,
+    targets: Vec<(String, log::LevelFilter)>,
+}
+
+impl LogFilter {
+    pub fn parse(spec: &str) -> Self {
+        let mut default = log::LevelFilter::Info;
+        let mut targets: Vec<(String, log::LevelFilter)> = Vec::new();
+        for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            match part.split_once('=') {
+                Some((target, level)) => {
+                    if let Ok(level) = level.trim().parse::<log::LevelFilter>() {
+                        targets.push((target.trim().to_string(), level));
+                    }
+                }
+                None => match part.parse::<log::LevelFilter>() {
+                    Ok(level) => default = level,
+                    Err(_) => targets.push((part.to_string(), log::LevelFilter::Trace)),
+                },
+            }
+        }
+        if !targets.iter().any(|(t, _)| t == "sqlx") {
+            targets.push(("sqlx".to_string(), log::LevelFilter::Warn));
+        }
+        // Most specific (longest) target first.
+        targets.sort_by_key(|(t, _)| std::cmp::Reverse(t.len()));
+        Self { default, targets }
+    }
+
+    pub fn level_for(&self, target: &str) -> log::LevelFilter {
+        for (t, level) in &self.targets {
+            if target == t || target.starts_with(&format!("{t}::")) {
+                return *level;
+            }
+        }
+        self.default
+    }
+
+    pub fn max_level(&self) -> log::LevelFilter {
+        self.targets
+            .iter()
+            .map(|(_, l)| *l)
+            .fold(self.default, std::cmp::max)
+    }
 }
 
 fn humanize_log(msg: &str) -> String {
@@ -56,8 +108,7 @@ fn humanize_log(msg: &str) -> String {
 
 impl log::Log for GlobalLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
-        // System-wide enabled level (for console/internal)
-        metadata.level() <= Level::Debug
+        metadata.level() <= self.filter.level_for(metadata.target())
     }
 
     fn log(&self, record: &Record) {
@@ -90,9 +141,14 @@ pub static LOG_STORE: once_cell::sync::Lazy<LogStore> =
     once_cell::sync::Lazy::new(|| LogStore::new(1000));
 
 pub fn init() {
-    let logger = GlobalLogger { store: &LOG_STORE };
+    let filter = LogFilter::parse(&std::env::var("RUST_LOG").unwrap_or_default());
+    let max_level = filter.max_level();
+    let logger = GlobalLogger {
+        store: &LOG_STORE,
+        filter,
+    };
     log::set_logger(Box::leak(Box::new(logger)))
-        .map(|()| log::set_max_level(log::LevelFilter::Debug))
+        .map(|()| log::set_max_level(max_level))
         .expect("Failed to set logger");
 }
 
@@ -131,4 +187,28 @@ pub async fn clear_logs(
     );
 
     HttpResponse::Ok().json("Logs cleared")
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::LogFilter;
+    use log::LevelFilter::*;
+
+    #[test]
+    fn defaults_to_info_and_quiets_sqlx() {
+        let f = LogFilter::parse("");
+        assert_eq!(f.level_for("wadm::api"), Info);
+        assert_eq!(f.level_for("sqlx::query"), Warn);
+        assert_eq!(f.max_level(), Info);
+    }
+
+    #[test]
+    fn honours_global_and_target_levels() {
+        let f = LogFilter::parse("debug, sqlx=trace, wadm::api=error");
+        assert_eq!(f.level_for("hyper"), Debug);
+        assert_eq!(f.level_for("sqlx::query"), Trace);
+        assert_eq!(f.level_for("wadm::api::auth"), Error);
+        assert_eq!(f.level_for("wadm::apiother"), Debug);
+        assert_eq!(f.max_level(), Trace);
+    }
 }

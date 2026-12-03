@@ -128,20 +128,20 @@ pub struct LoginResponse {
 }
 
 pub fn build_auth_cookie<'a>(req: &HttpRequest, token: &'a str) -> Cookie<'a> {
-    let host = req.connection_info().host().to_string();
     let is_https = req.connection_info().scheme() == "https"
         || req
             .headers()
             .get("x-forwarded-proto")
             .and_then(|v| v.to_str().ok())
             == Some("https");
-    let is_localhost =
-        host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("[::1]");
-    let secure = is_https
-        || is_localhost
-        || std::env::var("WADM_SECURE_COOKIE")
-            .map(|v| v == "true" || v == "1")
-            .unwrap_or(true);
+    // A `Secure` cookie is silently dropped by browsers on plain HTTP, so forcing it
+    // there adds no protection and breaks login on http://<lan-ip>:8168. Mark it
+    // Secure whenever the request really is HTTPS (directly or via X-Forwarded-Proto),
+    // or when the operator forces it with WADM_SECURE_COOKIE=1.
+    let forced = std::env::var("WADM_SECURE_COOKIE")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    let secure = is_https || forced;
 
     Cookie::build("wadm_token", token)
         .path("/")
@@ -253,8 +253,8 @@ pub async fn get_auth_status(
     data: web::Data<Mutex<Option<AuthStore>>>,
 ) -> impl Responder {
     let store = data.lock().unwrap_or_else(|e| e.into_inner());
-    let has_session = req.cookie("wadm_token").is_some()
-        || req.headers().contains_key("Authorization");
+    let has_session =
+        req.cookie("wadm_token").is_some() || req.headers().contains_key("Authorization");
 
     HttpResponse::Ok().json(AuthStatus {
         setup_required: store.is_none(),
