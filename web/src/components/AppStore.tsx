@@ -77,10 +77,12 @@ export const AppStore: React.FC = () => {
       const data: AppTemplate[] = await res.json();
       setApps(data);
 
+      // Query every app's status in parallel instead of one request after another.
+      const statuses = await Promise.all(data.map((app) => checkAppStatus(app.id)));
       const newStatusMap: Record<string, AppStatus> = {};
-      for (const app of data) {
-        newStatusMap[app.id] = await checkAppStatus(app.id);
-      }
+      data.forEach((app, i) => {
+        newStatusMap[app.id] = statuses[i];
+      });
       setStatusMap(newStatusMap);
     } catch {
       addToast('Failed to fetch apps', 'error');
