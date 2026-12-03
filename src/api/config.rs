@@ -11,8 +11,15 @@ pub struct AppConfig {
     pub developer_mode: bool,
 }
 
+/// Config lives in the data directory (writable, persisted by the Docker volume). The old
+/// location, `wadm-config.json` in the working directory, is still read once for migration.
+fn config_path() -> std::path::PathBuf {
+    crate::korgan::config::resolve_data_dir().join(CONFIG_FILE)
+}
+
 pub fn load_config() -> AppConfig {
-    match fs::read_to_string(CONFIG_FILE) {
+    let content = fs::read_to_string(config_path()).or_else(|_| fs::read_to_string(CONFIG_FILE));
+    match content {
         Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
         Err(_) => AppConfig::default(),
     }
@@ -20,7 +27,7 @@ pub fn load_config() -> AppConfig {
 
 pub fn save_config(config: &AppConfig) -> std::io::Result<()> {
     let content = serde_json::to_string_pretty(config)?;
-    fs::write(CONFIG_FILE, content)
+    fs::write(config_path(), content)
 }
 
 pub async fn get_config(data: web::Data<Mutex<AppConfig>>) -> impl Responder {
