@@ -168,7 +168,45 @@ fn is_dangerous_query(query: &str) -> bool {
     false
 }
 
-pub async fn list_dbs(registry: web::Data<DriverRegistry>) -> impl Responder {
+/// Returns a 403 response (and an audit entry) unless `user` has at least `min`.
+fn deny_unless(
+    user: &crate::auth::AuthenticatedUser,
+    audit: &crate::audit::AuditLogger,
+    admin_only: bool,
+    action: &str,
+    resource: &str,
+) -> Option<HttpResponse> {
+    let allowed = if admin_only {
+        user.require_admin().is_ok()
+    } else {
+        user.require_operator().is_ok()
+    };
+    if allowed {
+        return None;
+    }
+    audit.log_denied(
+        user,
+        action,
+        Some(resource),
+        Some(if admin_only {
+            "Requires Admin role"
+        } else {
+            "Requires Operator or Admin role"
+        }),
+    );
+    Some(HttpResponse::Forbidden().json(serde_json::json!({
+        "error": "Insufficient permissions"
+    })))
+}
+
+pub async fn list_dbs(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    registry: web::Data<DriverRegistry>,
+) -> impl Responder {
+    if let Some(resp) = deny_unless(&user, &audit, false, "DB_LIST", "databases") {
+        return resp;
+    }
     let mut dbs = Vec::new();
 
     // 1. Native databases via registered drivers
@@ -261,11 +299,22 @@ pub async fn list_dbs(registry: web::Data<DriverRegistry>) -> impl Responder {
 }
 
 pub async fn list_tables(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
     path: web::Path<(String, String)>,
     query: web::Query<std::collections::HashMap<String, String>>,
     registry: web::Data<DriverRegistry>,
 ) -> impl Responder {
     let (engine, db_name) = path.into_inner();
+    if let Some(resp) = deny_unless(
+        &user,
+        &audit,
+        false,
+        "DB_LIST_TABLES",
+        &format!("{engine}:{db_name}"),
+    ) {
+        return resp;
+    }
     let container_id = query.get("container_id");
 
     if !is_valid_db_identifier(&engine)
@@ -296,11 +345,23 @@ pub async fn list_tables(
 }
 
 pub async fn get_table_data(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
     path: web::Path<(String, String, String)>,
     query: web::Query<std::collections::HashMap<String, String>>,
     registry: web::Data<DriverRegistry>,
 ) -> impl Responder {
     let (engine, db_name, table_name) = path.into_inner();
+    // Same gate as `execute_query`: this endpoint runs `SELECT * FROM <table>`.
+    if let Some(resp) = deny_unless(
+        &user,
+        &audit,
+        true,
+        "DB_TABLE_DATA",
+        &format!("{engine}:{db_name}.{table_name}"),
+    ) {
+        return resp;
+    }
     let container_id = query.get("container_id");
 
     if !is_valid_db_identifier(&engine)
@@ -452,8 +513,21 @@ fn get_backup_dir(engine: &str, db: &str) -> String {
     format!("backups/db/{}/{}", engine, db)
 }
 
-pub async fn list_backups(path: web::Path<(String, String)>) -> impl Responder {
+pub async fn list_backups(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    path: web::Path<(String, String)>,
+) -> impl Responder {
     let (engine, db) = path.into_inner();
+    if let Some(resp) = deny_unless(
+        &user,
+        &audit,
+        true,
+        "DB_LIST_BACKUPS",
+        &format!("{engine}:{db}"),
+    ) {
+        return resp;
+    }
 
     if !is_valid_db_identifier(&engine) || !is_valid_db_identifier(&db) {
         return HttpResponse::BadRequest().json("Invalid identifier");
@@ -671,9 +745,20 @@ pub async fn restore_backup(
 }
 
 pub async fn download_backup(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
     path: web::Path<(String, String, String)>,
 ) -> Result<actix_files::NamedFile, Error> {
     let (engine, db, filename) = path.into_inner();
+    if user.require_admin().is_err() {
+        audit.log_denied(
+            &user,
+            "DB_BACKUP_DOWNLOAD",
+            Some(&format!("{engine}:{db}/{filename}")),
+            Some("Requires Admin role"),
+        );
+        return Err(actix_web::error::ErrorForbidden("Insufficient permissions"));
+    }
     if !is_valid_db_identifier(&engine)
         || !is_valid_db_identifier(&db)
         || !is_valid_backup_filename(&filename)

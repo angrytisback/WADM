@@ -120,13 +120,19 @@ impl TestHarness {
         }
     }
 
-    pub async fn create_service(&self) -> () {
+    pub async fn create_service(
+        &self,
+    ) -> impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = actix_web::Error,
+    > {
         let auth_store = web::Data::new(Mutex::new(None::<crate::api::auth::AuthStore>));
         let app_config = web::Data::new(Mutex::new(crate::api::config::AppConfig::default()));
         let driver_registry = web::Data::new(crate::drivers::DriverRegistry::detect_and_init());
         let plugin_manager = web::Data::new(Arc::new(crate::plugins::PluginManager::default_instance()));
         let plugin_store = web::Data::new(Arc::new(crate::plugins::PluginStore::new()));
-        let cluster_manager = web::Data::new(Arc::new(crate::cluster::ClusterManager::new(self.cluster_db.clone())));
+        let cluster_manager = web::Data::new(crate::cluster::ClusterManager::new(self.cluster_db.clone()));
 
         test::init_service(
             App::new()
@@ -204,7 +210,7 @@ async fn test_auth_03_login_invalid_credentials() {
     let harness = TestHarness::new();
     let app = harness.create_service().await;
     let payload = serde_json::json!({
-        "username": "admin",
+        "username": "viewer",
         "password": "WrongPassword!"
     });
     let req = TestRequest::post()
@@ -221,8 +227,8 @@ async fn test_auth_04_login_success() {
     let harness = TestHarness::new();
     let app = harness.create_service().await;
     let payload = serde_json::json!({
-        "username": "admin",
-        "password": "AdminPass123!"
+        "username": "viewer",
+        "password": "ViewerPass123!"
     });
     let req = TestRequest::post()
         .uri("/api/auth/login")
@@ -237,8 +243,8 @@ async fn test_auth_04_login_success() {
 
     let body: Value = test::read_body_json(resp).await;
     assert!(body.get("token").is_some());
-    assert_eq!(body["username"], "admin");
-    assert_eq!(body["role"], "admin");
+    assert_eq!(body["username"], "viewer");
+    assert_eq!(body["role"], "viewer");
 }
 
 #[actix_web::test]
@@ -577,4 +583,126 @@ async fn test_prx_05_unrouted_app_prefix() {
     assert_eq!(body["error"], "Not Found");
     let msg = body["message"].as_str().unwrap_or_default();
     assert!(msg.contains("No active reverse proxy route found"));
+}
+
+// ============================================================================
+// RBAC regression: endpoints that used to be reachable by any authenticated user
+// ============================================================================
+
+async fn status_for(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = actix_web::Error,
+    >,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    token: &str,
+) -> StatusCode {
+    let mut req = match method {
+        "POST" => TestRequest::post(),
+        "DELETE" => TestRequest::delete(),
+        _ => TestRequest::get(),
+    }
+    .uri(uri)
+    .insert_header((header::AUTHORIZATION, format!("Bearer {token}")));
+    if let Some(b) = body {
+        req = req.set_json(&b);
+    }
+    test::call_service(app, req.to_request()).await.status()
+}
+
+async fn status_text(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = actix_web::Error,
+    >,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    token: &str,
+) -> (StatusCode, String) {
+    let mut req = match method {
+        "POST" => TestRequest::post(),
+        "DELETE" => TestRequest::delete(),
+        _ => TestRequest::get(),
+    }
+    .uri(uri)
+    .insert_header((header::AUTHORIZATION, format!("Bearer {token}")));
+    if let Some(b) = body {
+        req = req.set_json(&b);
+    }
+    let resp = test::call_service(app, req.to_request()).await;
+    let status = resp.status();
+    let bytes = test::read_body(resp).await;
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[actix_web::test]
+async fn test_rbac_privileged_endpoints_reject_viewer() {
+    let harness = TestHarness::new();
+    let app = harness.create_service().await;
+    let cmd = serde_json::json!({ "cmd": "id" });
+    let svc = serde_json::json!({ "action": "restart" });
+
+    // (method, uri, body): admin-only or operator-only; a Viewer must always get 403.
+    let cases: Vec<(&str, &str, Option<Value>)> = vec![
+        ("GET", "/api/files/list?path=/etc", None),
+        ("GET", "/api/files/read?path=/etc/hostname", None),
+        ("GET", "/api/files/download?path=/etc/hostname", None),
+        ("GET", "/api/logs", None),
+        ("GET", "/api/audit-logs", None),
+        ("GET", "/api/system/users", None),
+        ("GET", "/api/system/groups", None),
+        ("POST", "/api/cluster/nodes/generate-token", None),
+        ("DELETE", "/api/cluster/nodes/node-1", None),
+        ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
+        ("POST", "/api/cluster/nodes/node-1/jobs", Some(cmd)),
+        ("POST", "/api/cluster/nodes/node-1/services/ssh", Some(svc)),
+        ("GET", "/api/db", None),
+        ("GET", "/api/db/postgres/app/tables", None),
+        ("GET", "/api/db/postgres/app/users/data", None),
+        ("GET", "/api/db/postgres/app/backups", None),
+        ("GET", "/api/db/postgres/app/backups/x.sql/download", None),
+    ];
+    for (method, uri, body) in cases {
+        let (status, text) = status_text(&app, method, uri, body, &harness.viewer_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "viewer must not reach {method} {uri}: {text}");
+    }
+}
+
+#[actix_web::test]
+async fn test_rbac_admin_only_endpoints_reject_operator() {
+    let harness = TestHarness::new();
+    let app = harness.create_service().await;
+    let cmd = serde_json::json!({ "cmd": "id" });
+
+    let cases: Vec<(&str, &str, Option<Value>)> = vec![
+        ("POST", "/api/cluster/nodes/generate-token", None),
+        ("DELETE", "/api/cluster/nodes/node-1", None),
+        ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
+        ("POST", "/api/cluster/nodes/node-1/jobs", Some(cmd)),
+        ("GET", "/api/db/postgres/app/users/data", None),
+        ("GET", "/api/db/postgres/app/backups", None),
+        ("GET", "/api/db/postgres/app/backups/x.sql/download", None),
+    ];
+    for (method, uri, body) in cases {
+        let status = status_for(&app, method, uri, body, &harness.operator_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "operator must not reach {method} {uri}");
+    }
+}
+
+#[actix_web::test]
+async fn test_rbac_admin_still_reaches_privileged_endpoints() {
+    let harness = TestHarness::new();
+    let app = harness.create_service().await;
+    for uri in ["/api/logs", "/api/audit-logs", "/api/system/users", "/api/db"] {
+        let status = status_for(&app, "GET", uri, None, &harness.admin_token).await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "admin must reach GET {uri}");
+        assert_ne!(status, StatusCode::UNAUTHORIZED, "admin must reach GET {uri}");
+    }
+    let status = status_for(&app, "POST", "/api/cluster/nodes/generate-token", None, &harness.admin_token).await;
+    assert_eq!(status, StatusCode::OK);
 }

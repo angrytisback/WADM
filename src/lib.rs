@@ -15,3 +15,6 @@ pub mod ssl;
 pub async fn health_check() -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
 }
+
+#[cfg(test)]
+mod characterization_tests;

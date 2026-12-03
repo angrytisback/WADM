@@ -86,11 +86,46 @@ pub async fn get_node(
     }
 }
 
+/// Cluster mutations and remote execution run on other machines (agents run as
+/// root there), so they must never be reachable by any authenticated user.
+fn require_cluster_role(
+    user: &crate::auth::AuthenticatedUser,
+    audit: &crate::audit::AuditLogger,
+    admin_only: bool,
+    action: &str,
+) -> Option<HttpResponse> {
+    let ok = if admin_only {
+        user.require_admin().is_ok()
+    } else {
+        user.require_operator().is_ok()
+    };
+    if ok {
+        return None;
+    }
+    audit.log_denied(
+        user,
+        action,
+        None,
+        Some(if admin_only {
+            "Requires Admin role"
+        } else {
+            "Requires Operator or Admin role"
+        }),
+    );
+    Some(HttpResponse::Forbidden().json(serde_json::json!({
+        "error": "Insufficient permissions"
+    })))
+}
+
 pub async fn generate_join_token(
+    user: crate::auth::AuthenticatedUser,
     req: HttpRequest,
     cluster_db: web::Data<Arc<ClusterDatabase>>,
     audit: web::Data<Arc<crate::audit::AuditLogger>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, true, "CLUSTER_TOKEN_GENERATE") {
+        return resp;
+    }
     let client_ip = crate::auth::extract_client_ip(&req);
     let username = req
         .extensions()
@@ -135,12 +170,16 @@ pub async fn generate_join_token(
 }
 
 pub async fn delete_node(
+    user: crate::auth::AuthenticatedUser,
     req: HttpRequest,
     path: web::Path<String>,
     cluster_db: web::Data<Arc<ClusterDatabase>>,
     cluster_manager: web::Data<Arc<ClusterManager>>,
     audit: web::Data<Arc<crate::audit::AuditLogger>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, true, "CLUSTER_NODE_DELETE") {
+        return resp;
+    }
     let node_id = path.into_inner();
     let client_ip = crate::auth::extract_client_ip(&req);
     let username = req
@@ -285,10 +324,15 @@ pub async fn proxy_node_services(
 }
 
 pub async fn proxy_node_service_action(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<Arc<crate::audit::AuditLogger>>,
     path: web::Path<(String, String)>,
     body: web::Json<ProxyServiceBody>,
     cluster_manager: web::Data<Arc<ClusterManager>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, false, "CLUSTER_NODE_SERVICE") {
+        return resp;
+    }
     let (node_id, service_name) = path.into_inner();
     match cluster_manager
         .forward_to_node(
@@ -331,10 +375,15 @@ pub async fn proxy_node_jobs(
 }
 
 pub async fn proxy_node_execute_job(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<Arc<crate::audit::AuditLogger>>,
     path: web::Path<String>,
     body: web::Json<ProxyJobBody>,
     cluster_manager: web::Data<Arc<ClusterManager>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, true, "CLUSTER_NODE_JOB") {
+        return resp;
+    }
     let node_id = path.into_inner();
     match cluster_manager
         .forward_to_node(
@@ -356,10 +405,15 @@ pub async fn proxy_node_execute_job(
 }
 
 pub async fn proxy_node_command(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<Arc<crate::audit::AuditLogger>>,
     path: web::Path<String>,
     body: web::Json<ProxyCommandBody>,
     cluster_manager: web::Data<Arc<ClusterManager>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, true, "CLUSTER_NODE_COMMAND") {
+        return resp;
+    }
     let node_id = path.into_inner();
     match cluster_manager
         .forward_to_node(
