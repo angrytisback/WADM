@@ -354,9 +354,14 @@ pub async fn proxy_node_service_action(
 }
 
 pub async fn proxy_node_jobs(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<Arc<crate::audit::AuditLogger>>,
     path: web::Path<String>,
     cluster_manager: web::Data<Arc<ClusterManager>>,
 ) -> impl Responder {
+    if let Some(resp) = require_cluster_role(&user, &audit, false, "CLUSTER_NODE_JOBS_LIST") {
+        return resp;
+    }
     let node_id = path.into_inner();
     match cluster_manager
         .forward_to_node(

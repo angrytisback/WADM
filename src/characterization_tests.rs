@@ -661,6 +661,7 @@ async fn test_rbac_privileged_endpoints_reject_viewer() {
         ("GET", "/api/jobs", None),
         ("GET", "/api/jobs/job-1", None),
         ("GET", "/api/jobs/job-1/stream", None),
+        ("GET", "/api/cluster/nodes/node-1/jobs", None),
         ("POST", "/api/cluster/nodes/generate-token", None),
         ("DELETE", "/api/cluster/nodes/node-1", None),
         ("POST", "/api/cluster/nodes/node-1/command", Some(cmd.clone())),
