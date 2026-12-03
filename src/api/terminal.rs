@@ -129,7 +129,25 @@ pub async fn ws_terminal(
         Some("Interactive PTY session started"),
     );
 
-    let (res, mut session, stream) = actix_ws::handle(&req, stream)?;
+    let (mut res, mut session, stream) = actix_ws::handle(&req, stream)?;
+
+    // The browser passes the JWT as the WebSocket subprotocol (it cannot set headers). A browser
+    // fails the handshake unless the server answers with one of the offered subprotocols.
+    if let Some(offered) = req
+        .headers()
+        .get(actix_web::http::header::SEC_WEBSOCKET_PROTOCOL)
+    {
+        if let Some(first) = offered
+            .to_str()
+            .ok()
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .and_then(|v| actix_web::http::header::HeaderValue::from_str(v).ok())
+        {
+            res.headers_mut()
+                .insert(actix_web::http::header::SEC_WEBSOCKET_PROTOCOL, first);
+        }
+    }
 
     let mut stream = stream
         .aggregate_continuations()
