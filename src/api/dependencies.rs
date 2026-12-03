@@ -291,20 +291,16 @@ pub async fn install_dependency(
     let mut install_cmd = install_args_prefix;
     install_cmd.push(package_name);
 
-    // Execute
+    // Execute off the async worker: apt can run for minutes.
     // Note: This requires the user running WADM to have sudo NOPASSWD or be root.
-    // If not root, we try sudo.
-    // A fresh Debian/Ubuntu image ships empty apt lists, so refresh the index first.
-    if pm == "apt-get" {
-        let refresh = Command::new("sudo")
-            .args(["-n", "apt-get", "update"])
-            .output();
-        let failure = match refresh {
-            Ok(o) if o.status.success() => None,
-            Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-            Err(e) => Some(e.to_string()),
-        };
-        if let Some(err) = failure {
+    let pm_owned = pm.to_string();
+    let args_owned: Vec<String> = install_cmd.iter().map(|a| a.to_string()).collect();
+    let outcome = web::block(move || run_install(&pm_owned, &args_owned))
+        .await
+        .unwrap_or_else(|e| InstallOutcome::SpawnFailed(e.to_string()));
+
+    match outcome {
+        InstallOutcome::RefreshFailed(err) => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
@@ -314,52 +310,29 @@ pub async fn install_dependency(
                 "FAILED",
                 Some(&format!("Package index refresh failed: {}", err)),
             );
-            return HttpResponse::InternalServerError()
-                .json(format!("Package index refresh failed: {}", err));
+            HttpResponse::InternalServerError()
+                .json(format!("Package index refresh failed: {}", err))
         }
-    }
-
-    let output = Command::new("sudo")
-        .arg("-n")
-        .arg(pm)
-        .args(&install_cmd)
-        .output();
-
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            let stderr = String::from_utf8_lossy(&o.stderr);
-            if o.status.success() {
-                audit.log(
-                    &user.username,
-                    user.role.as_str(),
-                    "SYSTEM_DEPENDENCY_INSTALL",
-                    Some(name),
-                    &user.client_ip,
-                    "SUCCESS",
-                    Some(&format!("Package: {}", package_name)),
-                );
-                HttpResponse::Ok().json(format!(
-                    "Successfully installed {}.\n\nOutput:\n{}",
-                    name, stdout
-                ))
-            } else {
-                audit.log(
-                    &user.username,
-                    user.role.as_str(),
-                    "SYSTEM_DEPENDENCY_INSTALL",
-                    Some(name),
-                    &user.client_ip,
-                    "FAILED",
-                    Some(&stderr),
-                );
-                HttpResponse::InternalServerError().json(format!(
-                    "Failed to install {}.\n\nError:\n{}\nOutput:\n{}",
-                    name, stderr, stdout
-                ))
-            }
+        InstallOutcome::Finished {
+            success: true,
+            stdout,
+            ..
+        } => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_DEPENDENCY_INSTALL",
+                Some(name),
+                &user.client_ip,
+                "SUCCESS",
+                Some(&format!("Package: {}", package_name)),
+            );
+            HttpResponse::Ok().json(format!(
+                "Successfully installed {}.\n\nOutput:\n{}",
+                name, stdout
+            ))
         }
-        Err(e) => {
+        InstallOutcome::Finished { stdout, stderr, .. } => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
@@ -367,10 +340,66 @@ pub async fn install_dependency(
                 Some(name),
                 &user.client_ip,
                 "FAILED",
-                Some(&e.to_string()),
+                Some(&stderr),
+            );
+            HttpResponse::InternalServerError().json(format!(
+                "Failed to install {}.\n\nError:\n{}\nOutput:\n{}",
+                name, stderr, stdout
+            ))
+        }
+        InstallOutcome::SpawnFailed(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_DEPENDENCY_INSTALL",
+                Some(name),
+                &user.client_ip,
+                "FAILED",
+                Some(&e),
             );
             HttpResponse::InternalServerError()
                 .json(format!("Failed to execute installation command: {}", e))
         }
+    }
+}
+
+enum InstallOutcome {
+    RefreshFailed(String),
+    Finished {
+        success: bool,
+        stdout: String,
+        stderr: String,
+    },
+    SpawnFailed(String),
+}
+
+/// Blocking: refresh the apt index (fresh images ship empty lists), then install.
+fn run_install(pm: &str, install_args: &[String]) -> InstallOutcome {
+    if pm == "apt-get" {
+        match Command::new("sudo")
+            .args(["-n", "apt-get", "update"])
+            .output()
+        {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                return InstallOutcome::RefreshFailed(
+                    String::from_utf8_lossy(&o.stderr).trim().to_string(),
+                )
+            }
+            Err(e) => return InstallOutcome::RefreshFailed(e.to_string()),
+        }
+    }
+    match Command::new("sudo")
+        .arg("-n")
+        .arg(pm)
+        .args(install_args)
+        .output()
+    {
+        Ok(o) => InstallOutcome::Finished {
+            success: o.status.success(),
+            stdout: String::from_utf8_lossy(&o.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&o.stderr).to_string(),
+        },
+        Err(e) => InstallOutcome::SpawnFailed(e.to_string()),
     }
 }

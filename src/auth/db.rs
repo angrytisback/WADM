@@ -98,6 +98,7 @@ impl UserDatabase {
             user_revocations_cache: RwLock::new(HashMap::new()),
         };
         db.auto_migrate_legacy_auth();
+        db.normalize_legacy_usernames();
         db.init_revocation_cache();
         Ok(db)
     }
@@ -218,6 +219,57 @@ impl UserDatabase {
                 Err(e) => log::error!(
                     "Legacy default account '{LEGACY_USER}' still uses a known password and could not be removed: {e}"
                 ),
+            }
+        }
+    }
+
+    /// Usernames are case-insensitive since the policy change; lowercase older mixed-case
+    /// accounts so the stored form is canonical. Accounts that would collide with another
+    /// account differing only by case are left untouched (and logged) for an admin to resolve.
+    pub(crate) fn normalize_legacy_usernames(&self) {
+        let conn = self.conn.lock().unwrap();
+        let rows: Vec<(i64, String)> = match conn
+            .prepare("SELECT id, username FROM users")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()
+            }) {
+            Ok(r) => r,
+            Err(e) => {
+                log::error!("Could not scan usernames for normalization: {e}");
+                return;
+            }
+        };
+        for (id, name) in &rows {
+            let lower = name.to_lowercase();
+            if *name == lower {
+                continue;
+            }
+            if rows
+                .iter()
+                .any(|(oid, o)| oid != id && o.to_lowercase() == lower)
+            {
+                log::warn!(
+                    "Username '{name}' differs only by case from another account; not renamed"
+                );
+                continue;
+            }
+            let renamed = conn
+                .execute(
+                    "UPDATE users SET username = ?1 WHERE id = ?2",
+                    params![lower, id],
+                )
+                .is_ok();
+            if renamed {
+                let _ = conn.execute(
+                    "UPDATE OR IGNORE user_token_revocations SET username = ?1 WHERE username = ?2",
+                    params![lower, name],
+                );
+                let _ = conn.execute(
+                    "UPDATE revoked_tokens SET username = ?1 WHERE username = ?2",
+                    params![lower, name],
+                );
+                log::info!("Normalized legacy username '{name}' to '{lower}'");
             }
         }
     }
@@ -771,5 +823,33 @@ mod tests {
         assert!(db.get_user_by_username("MixedCase").unwrap().is_some());
         assert!(db.update_password(u.id, "short").is_err());
         db.update_password(u.id, "Another-Passphrase-3").unwrap();
+    }
+
+    #[test]
+    fn test_legacy_mixed_case_usernames_are_normalized() {
+        let db = UserDatabase::new_in_memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            for (n, id) in [("LegacyUser", 1), ("Dup", 2), ("dup", 3), ("fine", 4)] {
+                conn.execute(
+                    "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?1, ?2, 'x', 'viewer', 'now')",
+                    params![id, n],
+                )
+                .unwrap();
+            }
+        }
+        db.normalize_legacy_usernames();
+        let names: Vec<String> = db
+            .list_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.username)
+            .collect();
+        assert!(names.contains(&"legacyuser".to_string()));
+        assert!(
+            names.contains(&"Dup".to_string()),
+            "colliding account left alone"
+        );
+        assert!(names.contains(&"dup".to_string()) && names.contains(&"fine".to_string()));
     }
 }
