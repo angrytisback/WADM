@@ -68,7 +68,7 @@ function isOAuthCallbackPath(pathname: string): boolean {
 }
 
 function MainContent() {
-  const { isAuthenticated: wadmAuthenticated, isLoading, setupRequired, logout: wadmLogout, user: authUser, role, isAdmin } = useAuth();
+  const { isAuthenticated: wadmAuthenticated, isLoading, setupRequired, logout: wadmLogout, user: authUser, role, isAdmin, canOperate } = useAuth();
   const {
     isAuthenticated: korganAuthenticated,
     isLoading: korganLoading,
@@ -224,14 +224,14 @@ function MainContent() {
               case 'services': return <Services />;
               case 'firewall': return <Firewall />;
               case 'docker': return <Docker />;
-              case 'database': return <Database />;
-              case 'logs': return <Logs />;
-              case 'audit': return <AuditLogs />;
+              case 'database': return (canOperate() || isAdmin()) ? <Database /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
+              case 'logs': return (canOperate() || isAdmin()) ? <Logs /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
+              case 'audit': return (canOperate() || isAdmin()) ? <AuditLogs /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               case 'users': return isAdmin() ? <UserManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'ssl': return isAdmin() ? <SSLManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
-              case 'files': return <FileExplorer />;
+              case 'files': return (canOperate() || isAdmin()) ? <FileExplorer /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               default: return <Dashboard stats={stats} onNavigate={setActiveTab} />;
             }
           })()}
@@ -374,15 +374,19 @@ function MainContent() {
     icon: React.ComponentType<{ style?: React.CSSProperties }>;
     privileged?: boolean;
     adminOnly?: boolean;
+    operatorOnly?: boolean;
   }
 
   const renderNavItem = (item: NavItem) => {
     const isPrivilegedDisabled = item.privileged && !canManage && !isAdmin();
     const isAdminDisabled = item.adminOnly && !isAdmin();
-    const isDisabled = isPrivilegedDisabled || isAdminDisabled;
+    const isOperatorDisabled = item.operatorOnly && !canOperate() && !isAdmin();
+    const isDisabled = isPrivilegedDisabled || isAdminDisabled || isOperatorDisabled;
 
     const disabledReason = isAdminDisabled
       ? "Admin role required"
+      : isOperatorDisabled
+      ? "Operator role required"
       : isPrivilegedDisabled
       ? "Root or Sudo privileges required"
       : "";
@@ -432,12 +436,12 @@ function MainContent() {
     { id: 'services', label: 'Services', icon: FaLayerGroup, privileged: true },
     { id: 'firewall', label: 'Firewall', icon: FaShieldAlt, privileged: true },
     { id: 'docker', label: 'Docker', icon: FaDocker, privileged: true },
-    { id: 'database', label: 'Database', icon: FaDatabase, privileged: true },
+    { id: 'database', label: 'Database', icon: FaDatabase, privileged: true, operatorOnly: true },
     { id: 'appstore', label: 'App Store', icon: FaStore },
-    { id: 'files', label: 'File Explorer', icon: FaFolderOpen },
+    { id: 'files', label: 'File Explorer', icon: FaFolderOpen, operatorOnly: true },
     { id: 'terminal', label: 'Terminal', icon: FaTerminal, adminOnly: true },
-    { id: 'logs', label: 'Logs', icon: FaListUl },
-    { id: 'audit', label: 'Audit Logs', icon: FaHistory },
+    { id: 'logs', label: 'Logs', icon: FaListUl, operatorOnly: true },
+    { id: 'audit', label: 'Audit Logs', icon: FaHistory, operatorOnly: true },
     { id: 'users', label: 'Users', icon: FaUsers, adminOnly: true },
     { id: 'ssl', label: 'SSL / TLS', icon: FaLock, adminOnly: true },
     { id: 'plugins', label: 'Plugins', icon: FaPuzzlePiece, privileged: true },
