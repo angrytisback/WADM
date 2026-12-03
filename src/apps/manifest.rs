@@ -250,6 +250,94 @@ volumes:
 "#
             .to_string(),
         },
+        AppTemplate {
+            id: "mailserver".to_string(),
+            name: "Mailserver & Webmail".to_string(),
+            description: "Full-featured mail server with integrated Roundcube webmail, SMTP, IMAP, SpamAssassin and DKIM.".to_string(),
+            icon: "https://upload.wikimedia.org/wikipedia/commons/e/ec/Circle-icons-mail.svg".to_string(),
+            ports: AppPortConfig {
+                internal_web_port: Some(80),
+                exposed_network_ports: vec![
+                    DirectPortRequirement {
+                        port: 25,
+                        protocol: "TCP".to_string(),
+                        reason: "SMTP: server-to-server mail transfer".to_string(),
+                    },
+                    DirectPortRequirement {
+                        port: 587,
+                        protocol: "TCP".to_string(),
+                        reason: "SMTP submission from mail clients (STARTTLS)".to_string(),
+                    },
+                    DirectPortRequirement {
+                        port: 465,
+                        protocol: "TCP".to_string(),
+                        reason: "SMTPS: mail submission over SSL/TLS".to_string(),
+                    },
+                    DirectPortRequirement {
+                        port: 993,
+                        protocol: "TCP".to_string(),
+                        reason: "IMAPS: encrypted mailbox access".to_string(),
+                    },
+                    DirectPortRequirement {
+                        port: 143,
+                        protocol: "TCP".to_string(),
+                        reason: "IMAP: standard mail retrieval protocol".to_string(),
+                    },
+                    DirectPortRequirement {
+                        port: 995,
+                        protocol: "TCP".to_string(),
+                        reason: "POP3S: secure mail download".to_string(),
+                    },
+                ],
+            },
+            default_access_mode: "path".to_string(),
+            compose_template: r#"version: '3.8'
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:latest
+    container_name: mailserver
+    hostname: mail
+    domainname: example.com
+    ports:
+      - "25:25"
+      - "143:143"
+      - "465:465"
+      - "587:587"
+      - "993:993"
+      - "995:995"
+    volumes:
+      - maildata:/var/mail
+      - mailstate:/var/mail-state
+      - maillogs:/var/log/mail
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - ENABLE_SPAMASSASSIN=1
+      - ENABLE_CLAMAV=0
+      - ENABLE_FAIL2BAN=1
+      - ONE_DIR=1
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped
+  webmail:
+    image: roundcube/roundcubemail:latest
+    container_name: webmail
+    ports:
+      - "127.0.0.1:{{INTERNAL_PORT}}:80"
+    environment:
+      - ROUNDCUBEMAIL_DEFAULT_HOST=mailserver
+      - ROUNDCUBEMAIL_SMTP_SERVER=mailserver
+      - ROUNDCUBEMAIL_DEFAULT_PORT=143
+      - ROUNDCUBEMAIL_SMTP_PORT=587
+    depends_on:
+      - mailserver
+    restart: unless-stopped
+volumes:
+  maildata:
+  mailstate:
+  maillogs:
+"#
+            .to_string(),
+        },
     ]
 }
 
