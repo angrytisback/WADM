@@ -100,22 +100,44 @@ pub fn hash_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Whether `X-Forwarded-For` may be trusted (WADM sits behind a reverse proxy
+/// that overwrites/appends the header). Off by default: otherwise any client can
+/// spoof its address and bypass the login rate limiter or forge audit-log IPs.
+fn trust_proxy_headers() -> bool {
+    static TRUST: once_cell::sync::Lazy<bool> = once_cell::sync::Lazy::new(|| {
+        std::env::var("WADM_TRUST_PROXY")
+            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+            .unwrap_or(false)
+    });
+    *TRUST
+}
+
+/// Picks the client address from an `X-Forwarded-For` value. A single trusted
+/// proxy appends the peer it saw, so the right-most entry is the only one the
+/// client could not have forged.
+pub(crate) fn client_ip_from_forwarded(value: &str) -> Option<String> {
+    value
+        .rsplit(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 pub fn extract_client_ip(req: &HttpRequest) -> String {
-    if let Some(forwarded) = req.headers().get("x-forwarded-for") {
-        if let Ok(f_str) = forwarded.to_str() {
-            if let Some(first) = f_str.split(',').next() {
-                let ip = first.trim();
-                if !ip.is_empty() {
-                    return ip.to_string();
-                }
-            }
+    if trust_proxy_headers() {
+        if let Some(ip) = req
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(client_ip_from_forwarded)
+        {
+            return ip;
         }
     }
 
-    req.connection_info()
-        .realip_remote_addr()
-        .unwrap_or("127.0.0.1")
-        .to_string()
+    req.peer_addr()
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
 pub fn extract_token(req: &HttpRequest) -> Option<String> {
@@ -342,5 +364,24 @@ mod tests {
             .uri("/api/test?token=query_token")
             .to_http_request();
         assert_eq!(extract_token(&req3), Some("query_token".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::client_ip_from_forwarded;
+
+    #[test]
+    fn rightmost_forwarded_entry_wins() {
+        assert_eq!(
+            client_ip_from_forwarded("6.6.6.6, 203.0.113.9").as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            client_ip_from_forwarded("1.2.3.4").as_deref(),
+            Some("1.2.3.4")
+        );
+        assert_eq!(client_ip_from_forwarded(" , ").as_deref(), None);
+        assert_eq!(client_ip_from_forwarded("").as_deref(), None);
     }
 }

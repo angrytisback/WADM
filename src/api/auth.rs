@@ -440,11 +440,7 @@ pub async fn login(
     user_db: web::Data<std::sync::Arc<crate::auth::UserDatabase>>,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
 ) -> impl Responder {
-    let client_ip = req
-        .connection_info()
-        .realip_remote_addr()
-        .unwrap_or("unknown")
-        .to_string();
+    let client_ip = crate::auth::extract_client_ip(&req);
 
     if LOGIN_RATE_LIMITER.is_rate_limited(&client_ip) {
         log::warn!(
@@ -667,11 +663,7 @@ pub async fn logout(
     user_db: web::Data<std::sync::Arc<crate::auth::UserDatabase>>,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
 ) -> impl Responder {
-    let client_ip = req
-        .connection_info()
-        .realip_remote_addr()
-        .unwrap_or("unknown")
-        .to_string();
+    let client_ip = crate::auth::extract_client_ip(&req);
 
     if let Some(token) = crate::auth::extract_token(&req) {
         let secret = JWT_SECRET.as_slice();

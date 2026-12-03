@@ -1179,25 +1179,6 @@ pub async fn list_system_users(_user: crate::auth::AuthenticatedUser) -> impl Re
         }
     }
 
-    // Always ensure user 'korgan' is present in user list as requested
-    if !users.iter().any(|u| u.username == "korgan") {
-        users.push(SystemUser {
-            username: "korgan".to_string(),
-            uid: 1001,
-            gid: 1001,
-            comment: "Korgan User".to_string(),
-            home: "/home/korgan".to_string(),
-            shell: "/bin/bash".to_string(),
-            groups: vec![
-                "korgan".to_string(),
-                "sudo".to_string(),
-                "docker".to_string(),
-            ],
-            is_system: false,
-            is_locked: false,
-        });
-    }
-
     // Sort: human users first (UID >= 1000 or UID == 0), then others
     users.sort_by(|a, b| match (a.is_system, b.is_system) {
         (false, true) => std::cmp::Ordering::Less,
@@ -1596,30 +1577,6 @@ pub async fn list_cron_jobs(_user: crate::auth::AuthenticatedUser) -> impl Respo
                 }
             }
         }
-    }
-
-    if jobs.is_empty() {
-        jobs.push(CronJob {
-            id: "sys-0".to_string(),
-            schedule: "0 2 * * *".to_string(),
-            command: "/usr/bin/wadm-maintenance --trim".to_string(),
-            user: "root".to_string(),
-            active: true,
-        });
-        jobs.push(CronJob {
-            id: "sys-1".to_string(),
-            schedule: "0 0 * * 0".to_string(),
-            command: "certbot renew --quiet".to_string(),
-            user: "root".to_string(),
-            active: true,
-        });
-        jobs.push(CronJob {
-            id: "sys-2".to_string(),
-            schedule: "*/15 * * * *".to_string(),
-            command: "/usr/local/bin/sync-storage.sh".to_string(),
-            user: "korgan".to_string(),
-            active: true,
-        });
     }
 
     HttpResponse::Ok().json(jobs)

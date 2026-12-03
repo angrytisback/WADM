@@ -129,6 +129,9 @@ fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathB
     if let Some(file_name) = canonical.file_name().and_then(|n| n.to_str()) {
         if file_name == "wadm.db"
             || file_name.starts_with("wadm.db-")
+            || file_name == "korgan.db"
+            || file_name.starts_with("korgan.db-")
+            || file_name.starts_with(".korgan")
             || file_name == "wadm-ssl.json"
             || file_name == "wadm-auth.json"
             || file_name.starts_with(".wadm")
@@ -183,7 +186,36 @@ fn validate_and_sanitize_path(path_str: &str, allow_write: bool) -> Result<PathB
     Ok(canonical)
 }
 
-pub async fn list_files(query: web::Query<FileRequest>) -> impl Responder {
+/// Filesystem browsing exposes the whole host to the caller, so even read-only
+/// endpoints require at least the Operator role (Viewers get 403).
+fn require_file_access(
+    user: &crate::auth::AuthenticatedUser,
+    audit: &crate::audit::AuditLogger,
+    action: &str,
+    path: &str,
+) -> Option<HttpResponse> {
+    if user.require_operator().is_err() {
+        audit.log_denied(
+            user,
+            action,
+            Some(path),
+            Some("Requires Operator or Admin role"),
+        );
+        return Some(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        })));
+    }
+    None
+}
+
+pub async fn list_files(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    query: web::Query<FileRequest>,
+) -> impl Responder {
+    if let Some(resp) = require_file_access(&user, &audit, "FILE_LIST", &query.path) {
+        return resp;
+    }
     let req_path = match validate_and_sanitize_path(&query.path, false) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
@@ -240,7 +272,14 @@ pub async fn list_files(query: web::Query<FileRequest>) -> impl Responder {
     HttpResponse::Ok().json(files)
 }
 
-pub async fn read_file(query: web::Query<FileRequest>) -> impl Responder {
+pub async fn read_file(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    query: web::Query<FileRequest>,
+) -> impl Responder {
+    if let Some(resp) = require_file_access(&user, &audit, "FILE_READ", &query.path) {
+        return resp;
+    }
     let path = match validate_and_sanitize_path(&query.path, false) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
@@ -509,7 +548,20 @@ pub async fn delete_item(
     }
 }
 
-pub async fn download_file(query: web::Query<FileRequest>) -> Result<NamedFile, Error> {
+pub async fn download_file(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    query: web::Query<FileRequest>,
+) -> Result<NamedFile, Error> {
+    if user.require_operator().is_err() {
+        audit.log_denied(
+            &user,
+            "FILE_DOWNLOAD",
+            Some(&query.path),
+            Some("Requires Operator or Admin role"),
+        );
+        return Err(actix_web::error::ErrorForbidden("Insufficient permissions"));
+    }
     let path = match validate_and_sanitize_path(&query.path, false) {
         Ok(p) => p,
         Err(err) => return Err(actix_web::error::ErrorBadRequest(err)),
@@ -596,6 +648,27 @@ pub async fn upload_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_korgan_internal_secrets_are_denied() {
+        for name in [
+            ".korgan_ed25519.pem",
+            ".korgan_aes_master_key",
+            "korgan.db",
+            "korgan.db-wal",
+            "korgan.db-shm",
+        ] {
+            let dir = std::env::temp_dir().join("wadm_files_test_korgan");
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = dir.join(name);
+            std::fs::write(&p, b"secret").unwrap();
+            assert!(
+                validate_and_sanitize_path(p.to_str().unwrap(), false).is_err(),
+                "{name} must not be readable through the file API"
+            );
+            let _ = std::fs::remove_file(&p);
+        }
+    }
 
     #[test]
     fn test_path_sanitization_blocked() {

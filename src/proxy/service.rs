@@ -77,24 +77,15 @@ pub async fn proxy_http(
     }
 
     // Set standard reverse proxy headers
-    let client_ip = req
-        .connection_info()
-        .realip_remote_addr()
-        .unwrap_or("127.0.0.1")
-        .to_string();
+    let client_ip = crate::auth::extract_client_ip(&req);
     let host_hdr = req.connection_info().host().to_string();
     let proto = req.connection_info().scheme().to_string();
 
     forward_req = forward_req
-        .header("X-Forwarded-For", client_ip)
+        .header("X-Forwarded-For", client_ip.clone())
         .header("X-Forwarded-Host", host_hdr.clone())
         .header("X-Forwarded-Proto", proto)
-        .header(
-            "X-Real-IP",
-            req.connection_info()
-                .realip_remote_addr()
-                .unwrap_or("127.0.0.1"),
-        );
+        .header("X-Real-IP", client_ip.clone());
 
     if let Some(prefix) = strip_prefix {
         forward_req = forward_req.header("X-Forwarded-Prefix", prefix);

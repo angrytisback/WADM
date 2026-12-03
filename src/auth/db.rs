@@ -156,19 +156,25 @@ impl UserDatabase {
             }
         }
 
-        let has_korgan: bool = {
-            let conn = self.conn.lock().unwrap();
-            conn.query_row(
-                "SELECT COUNT(*) FROM users WHERE username = 'korgan'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0)
-                > 0
-        };
-        if !has_korgan {
-            let _ = self.create_user("korgan", "KorganPassword123!", UserRole::Operator);
-            log::info!("Initialized default user 'korgan' with Operator role");
+        self.purge_known_default_account();
+    }
+
+    /// Earlier releases seeded a `korgan` Operator account with a hard-coded,
+    /// publicly known password. Never create it again, and remove it from
+    /// existing installs as long as it still accepts that password (an account
+    /// whose password was changed is a deliberate user and is left alone).
+    fn purge_known_default_account(&self) {
+        const LEGACY_USER: &str = "korgan";
+        const LEGACY_PASSWORD: &str = "KorganPassword123!";
+        if let Ok(user) = self.authenticate(LEGACY_USER, LEGACY_PASSWORD) {
+            match self.delete_user(user.id) {
+                Ok(()) => log::warn!(
+                    "Removed legacy default account '{LEGACY_USER}' that used a publicly known password"
+                ),
+                Err(e) => log::error!(
+                    "Legacy default account '{LEGACY_USER}' still uses a known password and could not be removed: {e}"
+                ),
+            }
         }
     }
 
@@ -561,6 +567,25 @@ impl UserDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_legacy_default_account_is_purged_only_with_known_password() {
+        let db = UserDatabase::new_in_memory().unwrap();
+        db.create_user("korgan", "KorganPassword123!", UserRole::Operator)
+            .unwrap();
+        db.purge_known_default_account();
+        assert!(db.get_user_by_username("korgan").unwrap().is_none());
+
+        // A user that reuses the name but chose their own password is untouched.
+        db.create_user(
+            "korgan",
+            "a-password-chosen-by-the-owner",
+            UserRole::Operator,
+        )
+        .unwrap();
+        db.purge_known_default_account();
+        assert!(db.get_user_by_username("korgan").unwrap().is_some());
+    }
 
     #[test]
     fn test_user_database_lifecycle() {
