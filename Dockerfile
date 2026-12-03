@@ -47,17 +47,23 @@ RUN touch src/main.rs src/lib.rs crates/korgan/src/main.rs crates/korgan/src/lib
 # =============================================================================
 # Stage 3: Runtime Image
 # =============================================================================
-FROM alpine:3.20 AS runtime
+FROM debian:bookworm-slim AS runtime
 
-# Install runtime dependencies:
+# Runtime dependencies. WADM's package/firewall drivers speak apt/dnf/pacman and
+# shell out via `sudo -n`, so the runtime image is Debian-based (not Alpine) for
+# the panel's dependency checks and installers to work.
 # - ca-certificates: TLS verification for HTTPS and ACME
-# - smartmontools: S.M.A.R.T. disk telemetry
+# - smartmontools / pciutils: S.M.A.R.T. and PCI telemetry
 # - bash: Interactive shell for web terminal
 # - curl: Health check and script utilities
-RUN apk add --no-cache ca-certificates smartmontools bash curl
+# - sudo: required by the apt driver (`sudo -n apt-get ...`)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates smartmontools pciutils bash curl sudo && \
+    rm -rf /var/lib/apt/lists/*
 
-# Create dedicated non-root service user
-RUN addgroup -S wadm && adduser -S -G wadm -h /var/lib/wadm wadm
+# Dedicated service user (uid 100 / gid 101 matches docker-compose.yml)
+RUN groupadd --system --gid 101 wadm && \
+    useradd --system --uid 100 --gid wadm --home-dir /var/lib/wadm --shell /usr/sbin/nologin wadm
 
 WORKDIR /opt/wadm
 
