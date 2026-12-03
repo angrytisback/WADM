@@ -46,44 +46,84 @@ pub static JWT_SECRET: Lazy<Vec<u8>> = Lazy::new(|| {
     key
 });
 
+/// Sliding-window limiter for failed logins.
+///
+/// Only *failed* attempts count, and they are tracked per `(ip, username)` pair, so one
+/// client hammering `admin` cannot lock other accounts out. Behind NAT or a container
+/// bridge every user shares an IP, which is why the IP-wide ceiling is much higher than
+/// the per-account one: it only exists to stop username spraying.
 pub struct LoginRateLimiter {
-    attempts: Mutex<HashMap<String, Vec<Instant>>>,
+    failures: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 impl LoginRateLimiter {
+    const WINDOW: StdDuration = StdDuration::from_secs(60);
+    /// Failed attempts allowed per `(ip, username)` per window.
+    const MAX_PER_ACCOUNT: usize = 5;
+    /// Failed attempts allowed per IP (any username) per window.
+    const MAX_PER_IP: usize = 50;
+
     pub fn new() -> Self {
         Self {
-            attempts: Mutex::new(HashMap::new()),
+            failures: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn is_rate_limited(&self, ip: &str) -> bool {
-        let mut attempts = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+    fn account_key(ip: &str, username: &str) -> String {
+        format!("a|{}|{}", ip, username.trim().to_lowercase())
+    }
+
+    fn ip_key(ip: &str) -> String {
+        format!("i|{}", ip)
+    }
+
+    fn prune(map: &mut HashMap<String, Vec<Instant>>, now: Instant) {
+        map.retain(|_, v| {
+            v.retain(|&t| now.duration_since(t) < Self::WINDOW);
+            !v.is_empty()
+        });
+    }
+
+    /// Returns true when this client must not attempt a login right now. Does not
+    /// record anything; call [`Self::record_failure`] after a rejected attempt.
+    pub fn is_rate_limited(&self, ip: &str, username: &str) -> bool {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        let window = StdDuration::from_secs(60);
-
-        // Periodically prune expired IP records to prevent unbounded memory growth
-        if attempts.len() > 50 {
-            attempts.retain(|_, v| {
-                v.retain(|&t| now.duration_since(t) < window);
-                !v.is_empty()
-            });
+        // Prune expired records periodically to bound memory growth.
+        if map.len() > 50 {
+            Self::prune(&mut map, now);
         }
-
-        let entry = attempts.entry(ip.to_string()).or_default();
-        entry.retain(|&t| now.duration_since(t) < window);
-
-        if entry.len() >= 5 {
-            true
-        } else {
-            entry.push(now);
-            false
-        }
+        let recent = |map: &mut HashMap<String, Vec<Instant>>, key: &str| {
+            map.get_mut(key).map_or(0, |v| {
+                v.retain(|&t| now.duration_since(t) < Self::WINDOW);
+                v.len()
+            })
+        };
+        recent(&mut map, &Self::account_key(ip, username)) >= Self::MAX_PER_ACCOUNT
+            || recent(&mut map, &Self::ip_key(ip)) >= Self::MAX_PER_IP
     }
 
-    pub fn reset(&self, ip: &str) {
-        let mut attempts = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
-        attempts.remove(ip);
+    pub fn record_failure(&self, ip: &str, username: &str) {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        map.entry(Self::account_key(ip, username))
+            .or_default()
+            .push(now);
+        map.entry(Self::ip_key(ip)).or_default().push(now);
+    }
+
+    /// Clears the per-account counter after a successful login.
+    pub fn reset(&self, ip: &str, username: &str) {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&Self::account_key(ip, username));
+    }
+
+    /// Forgets everything recorded for `ip` (all accounts). Intended for tests.
+    pub fn reset_ip(&self, ip: &str) {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let account_prefix = format!("a|{}|", ip);
+        let ip_key = Self::ip_key(ip);
+        map.retain(|k, _| !k.starts_with(&account_prefix) && *k != ip_key);
     }
 }
 
@@ -442,13 +482,21 @@ pub async fn login(
 ) -> impl Responder {
     let client_ip = crate::auth::extract_client_ip(&req);
 
-    if LOGIN_RATE_LIMITER.is_rate_limited(&client_ip) {
+    let username = body
+        .username
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("admin");
+
+    if LOGIN_RATE_LIMITER.is_rate_limited(&client_ip, username) {
         log::warn!(
-            "Rate limit exceeded for login attempts from IP: {}",
-            client_ip
+            "Rate limit exceeded for login attempts from IP: {} (account: {})",
+            client_ip,
+            username
         );
         audit.log(
-            body.username.as_deref().unwrap_or("admin"),
+            username,
             "unknown",
             "LOGIN_RATE_LIMITED",
             None,
@@ -459,13 +507,6 @@ pub async fn login(
         return HttpResponse::TooManyRequests()
             .json("Too many login attempts. Please wait 1 minute.");
     }
-
-    let username = body
-        .username
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("admin");
 
     let is_admin_user = username == "admin";
 
@@ -514,6 +555,7 @@ pub async fn login(
                 "DENIED",
                 Some("Invalid password"),
             );
+            LOGIN_RATE_LIMITER.record_failure(&client_ip, username);
             return HttpResponse::Unauthorized().json("Invalid credentials");
         }
 
@@ -560,11 +602,12 @@ pub async fn login(
                 "DENIED",
                 Some("Invalid 2FA code"),
             );
+            LOGIN_RATE_LIMITER.record_failure(&client_ip, username);
             return HttpResponse::Unauthorized().json("Invalid 2FA code");
         }
 
         // Login successful: reset rate limiter
-        LOGIN_RATE_LIMITER.reset(&client_ip);
+        LOGIN_RATE_LIMITER.reset(&client_ip, username);
         audit.log(
             "admin",
             "admin",
@@ -604,7 +647,7 @@ pub async fn login(
     } else {
         match user_db.authenticate(username, &body.password) {
             Ok(user) => {
-                LOGIN_RATE_LIMITER.reset(&client_ip);
+                LOGIN_RATE_LIMITER.reset(&client_ip, username);
                 audit.log(
                     &user.username,
                     user.role.as_str(),
@@ -652,6 +695,7 @@ pub async fn login(
                     "DENIED",
                     Some("Invalid credentials"),
                 );
+                LOGIN_RATE_LIMITER.record_failure(&client_ip, username);
                 HttpResponse::Unauthorized().json("Invalid credentials")
             }
         }
@@ -731,19 +775,49 @@ mod tests {
     #[test]
     fn test_login_rate_limiter() {
         let limiter = LoginRateLimiter::new();
-        let test_ip = "192.0.2.1";
+        let ip = "192.0.2.1";
 
-        // First 5 attempts should not be rate limited
-        for _ in 0..5 {
-            assert!(!limiter.is_rate_limited(test_ip));
+        // Attempts are free until they fail.
+        for _ in 0..10 {
+            assert!(!limiter.is_rate_limited(ip, "alice"));
         }
+        for _ in 0..5 {
+            assert!(!limiter.is_rate_limited(ip, "alice"));
+            limiter.record_failure(ip, "alice");
+        }
+        assert!(limiter.is_rate_limited(ip, "alice"));
+        // Account names are case-insensitive for limiting purposes.
+        assert!(limiter.is_rate_limited(ip, " ALICE "));
 
-        // 6th attempt should be rate limited
-        assert!(limiter.is_rate_limited(test_ip));
+        limiter.reset(ip, "alice");
+        assert!(!limiter.is_rate_limited(ip, "alice"));
+    }
 
-        // After reset, should allow again
-        limiter.reset(test_ip);
-        assert!(!limiter.is_rate_limited(test_ip));
+    #[test]
+    fn test_login_rate_limiter_isolates_accounts_on_a_shared_ip() {
+        // Regression: behind NAT / the Docker bridge every user shares one IP, and the
+        // old per-IP counter let one noisy client lock everybody out.
+        let limiter = LoginRateLimiter::new();
+        let shared_ip = "172.17.0.1";
+        for _ in 0..5 {
+            limiter.record_failure(shared_ip, "admin");
+        }
+        assert!(limiter.is_rate_limited(shared_ip, "admin"));
+        assert!(!limiter.is_rate_limited(shared_ip, "operator"));
+        assert!(!limiter.is_rate_limited("203.0.113.9", "admin"));
+    }
+
+    #[test]
+    fn test_login_rate_limiter_caps_username_spraying_per_ip() {
+        let limiter = LoginRateLimiter::new();
+        let ip = "198.51.100.7";
+        for i in 0..50 {
+            assert!(!limiter.is_rate_limited(ip, &format!("user{i}")));
+            limiter.record_failure(ip, &format!("user{i}"));
+        }
+        assert!(limiter.is_rate_limited(ip, "never-seen-before"));
+        limiter.reset_ip(ip);
+        assert!(!limiter.is_rate_limited(ip, "never-seen-before"));
     }
 
     #[test]

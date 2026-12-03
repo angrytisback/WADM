@@ -60,7 +60,7 @@ impl TestHarness {
     }
 
     pub fn new() -> Self {
-        LOGIN_RATE_LIMITER.reset("127.0.0.1");
+        LOGIN_RATE_LIMITER.reset_ip("127.0.0.1");
 
         let user_db = Arc::new(UserDatabase::new_in_memory().expect("in-memory user db"));
         let job_db =
