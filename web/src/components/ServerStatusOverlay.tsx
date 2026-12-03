@@ -11,7 +11,8 @@ export const ServerStatusOverlay: React.FC = () => {
     isShuttingDown, 
     isServerOffline, 
     offlineReason, 
-    checkConnection 
+    checkConnection,
+    setServerOffline
   } = useServerStatus();
 
   const [elapsed, setElapsed] = useState(0);
@@ -19,6 +20,7 @@ export const ServerStatusOverlay: React.FC = () => {
   const [isRetrying, setIsRetrying] = useState(false);
   const [pingAttempts, setPingAttempts] = useState(0);
   const startTimeRef = useRef<number>(0);
+  const consecutiveSuccessRef = useRef<number>(0);
 
   // Timer for reboot elapsed time
   useEffect(() => {
@@ -34,12 +36,15 @@ export const ServerStatusOverlay: React.FC = () => {
       setElapsed(0);
       setRebootOnline(false);
       setPingAttempts(0);
+      consecutiveSuccessRef.current = 0;
     };
   }, [isRebooting]);
 
-  // Active polling during reboot (wait at least 8s after reboot trigger before checking for comeback)
+  // Active polling during reboot (wait at least 6s after reboot trigger before checking for comeback)
   useEffect(() => {
     if (!isRebooting || rebootOnline) return;
+
+    consecutiveSuccessRef.current = 0;
 
     const pollInterval = setInterval(async () => {
       // Only start checking after 6 seconds to give the server time to terminate
@@ -47,15 +52,26 @@ export const ServerStatusOverlay: React.FC = () => {
 
       setPingAttempts(prev => prev + 1);
       try {
-        const res = await fetch('/api/stats', { cache: 'no-store' });
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2000);
+        const res = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
+        clearTimeout(timeoutId);
+
         if (res.ok) {
-          setRebootOnline(true);
-          clearInterval(pollInterval);
-          setTimeout(() => {
-            window.location.reload();
-          }, 1500);
+          consecutiveSuccessRef.current += 1;
+          // Require at least 2 consecutive successful responses so we don't reload prematurely
+          if (consecutiveSuccessRef.current >= 2) {
+            setRebootOnline(true);
+            clearInterval(pollInterval);
+            setTimeout(() => {
+              window.location.href = '/';
+            }, 1500);
+          }
+        } else {
+          consecutiveSuccessRef.current = 0;
         }
       } catch {
+        consecutiveSuccessRef.current = 0;
         // Still rebooting
       }
     }, 2000);
@@ -63,26 +79,26 @@ export const ServerStatusOverlay: React.FC = () => {
     return () => clearInterval(pollInterval);
   }, [isRebooting, rebootOnline]);
 
-  // Periodic ping when server is offline
+  // Periodic ping when server is offline - DO NOT HARD RELOAD! Simply clear offline status
   useEffect(() => {
     if (!isServerOffline || isRebooting || isShuttingDown) return;
 
     const interval = setInterval(async () => {
       const ok = await checkConnection();
       if (ok) {
-        window.location.reload();
+        setServerOffline(false);
       }
-    }, 4000);
+    }, 3000);
 
     return () => clearInterval(interval);
-  }, [isServerOffline, isRebooting, isShuttingDown, checkConnection]);
+  }, [isServerOffline, isRebooting, isShuttingDown, checkConnection, setServerOffline]);
 
   const handleManualRetry = async () => {
     setIsRetrying(true);
     const online = await checkConnection();
     setIsRetrying(false);
     if (online) {
-      window.location.reload();
+      setServerOffline(false);
     }
   };
 
@@ -93,13 +109,13 @@ export const ServerStatusOverlay: React.FC = () => {
 
   // 1. REBOOTING OVERLAY (Firmware upgrade style)
   if (isRebooting) {
-    let statusText = 'Initiating reboot sequence...';
+    let statusText = 'Starting the restart sequence...';
     if (elapsed > 4 && elapsed <= 14) {
-      statusText = 'Restarting operating system & systemd services...';
+      statusText = 'Restarting the operating system and systemd services...';
     } else if (elapsed > 14 && !rebootOnline) {
-      statusText = `Waiting for network & WADM service to initialize... (Probe #${pingAttempts})`;
+      statusText = `Waiting for the network and the WADM service to come up... (attempt #${pingAttempts})`;
     } else if (rebootOnline) {
-      statusText = 'Server is back online! Reloading interface...';
+      statusText = 'Server is back online! Loading the interface...';
     }
 
     return (
@@ -151,13 +167,13 @@ export const ServerStatusOverlay: React.FC = () => {
           </div>
 
           <h2 style={{ fontSize: '1.75rem', fontWeight: 800, margin: '0 0 0.5rem 0', letterSpacing: '-0.02em' }}>
-            {rebootOnline ? 'System Reconnected!' : 'System is Rebooting'}
+            {rebootOnline ? 'System Reconnected!' : 'System Restarting'}
           </h2>
           
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', margin: '0 0 2rem 0', lineHeight: 1.5 }}>
             {rebootOnline 
-              ? 'WADM server responded with 200 OK. Preparing your session...'
-              : 'The server is currently restarting hardware and services. Please do not close this window or power off the machine.'}
+              ? 'The WADM server is up and responding. Refreshing your session...'
+              : 'The server hardware and services are restarting. This screen waits automatically so you do not see browser connection errors.'}
           </p>
 
           {/* Firmware-Style Pulsing Progress Bar */}

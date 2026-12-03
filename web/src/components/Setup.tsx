@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { FaRocket, FaCheckCircle, FaLock, FaShieldAlt, FaTools, FaCheck } from 'react-icons/fa';
+import { FaRocket, FaCheckCircle, FaLock, FaShieldAlt, FaTools, FaCheck, FaExclamationTriangle } from 'react-icons/fa';
 
 interface Dependency {
     name: string;
@@ -160,6 +160,26 @@ export default function Setup() {
         }
     };
 
+    const getPasswordStrength = (pass: string) => {
+        if (!pass) return { score: 0, label: 'Please enter a password', color: '#64748b', percent: 0, hints: [] };
+        let score = 0;
+        const hints: string[] = [];
+        if (pass.length >= 12) score += 1; else hints.push('At least 12 characters');
+        if (pass.length >= 16) score += 1;
+        if (/[A-Z]/.test(pass)) score += 1; else hints.push('Uppercase letter (A-Z)');
+        if (/[a-z]/.test(pass)) score += 1; else hints.push('Lowercase letter (a-z)');
+        if (/[0-9]/.test(pass)) score += 1; else hints.push('Digit (0-9)');
+        if (/[^A-Za-z0-9]/.test(pass)) score += 1; else hints.push('Special character (!@#$%^&*)');
+
+        if (score <= 1) return { score: 1, label: 'Very Weak', color: '#ef4444', percent: 20, hints };
+        if (score === 2) return { score: 2, label: 'Weak', color: '#f97316', percent: 40, hints };
+        if (score === 3 || score === 4) return { score: 3, label: 'Fair', color: '#eab308', percent: 65, hints };
+        if (score === 5) return { score: 4, label: 'Strong', color: '#22c55e', percent: 85, hints };
+        return { score: 5, label: 'Very Strong', color: '#10b981', percent: 100, hints: [] };
+    };
+
+    const passStrength = getPasswordStrength(password);
+
     return (
         <div style={{
             display: 'flex',
@@ -226,7 +246,7 @@ export default function Setup() {
                 {step === 1 && (
                     <form onSubmit={startTwoFactor} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                         <p style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-                            Secure your admin account with a strong password.
+                            Choose a strong password for your administrator account.
                         </p>
                         <div>
                             <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Setup Token</label>
@@ -241,7 +261,7 @@ export default function Setup() {
                                 placeholder="Setup token from the server log"
                             />
                             <p style={{ marginTop: '0.4rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                Printed at startup (<code>docker logs &lt;container&gt;</code>) and stored in <code>.wadm_setup_token</code> in the data directory.
+                                It is written to the log when the server starts (<code>docker logs &lt;container&gt;</code>) and stored in the <code>.wadm_setup_token</code> file in the data directory.
                             </p>
                         </div>
                         <div>
@@ -253,34 +273,100 @@ export default function Setup() {
                                     value={password}
                                     onChange={e => setPassword(e.target.value)}
                                     required
-                                    placeholder="Enter strong password"
+                                    minLength={12}
+                                    placeholder="At least 12 characters..."
                                     style={{ paddingRight: '2.5rem' }}
                                 />
-                                {/* Optional: Add our own lock icon if desired, or just keep padding for browser icon */}
                             </div>
+
+                            {/* Password strength bar */}
+                            {password && (
+                                <div style={{ marginTop: '0.75rem' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', fontSize: '0.8rem' }}>
+                                        <span style={{ color: 'var(--text-secondary)' }}>Password strength:</span>
+                                        <span style={{ fontWeight: 700, color: passStrength.color }}>
+                                            {passStrength.label} ({passStrength.percent}%)
+                                        </span>
+                                    </div>
+                                    <div style={{
+                                        width: '100%',
+                                        height: '6px',
+                                        background: 'rgba(255, 255, 255, 0.1)',
+                                        borderRadius: '3px',
+                                        overflow: 'hidden'
+                                    }}>
+                                        <div style={{
+                                            width: `${passStrength.percent}%`,
+                                            height: '100%',
+                                            background: passStrength.color,
+                                            borderRadius: '3px',
+                                            transition: 'width 0.3s ease, background 0.3s ease',
+                                            boxShadow: `0 0 8px ${passStrength.color}`
+                                        }} />
+                                    </div>
+                                    {passStrength.hints.length > 0 && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.5rem' }}>
+                                            {passStrength.hints.map((hint, idx) => (
+                                                <span key={idx} style={{
+                                                    fontSize: '0.72rem',
+                                                    background: 'rgba(255,255,255,0.06)',
+                                                    border: '1px solid rgba(255,255,255,0.1)',
+                                                    borderRadius: '4px',
+                                                    padding: '0.15rem 0.4rem',
+                                                    color: 'var(--text-secondary)'
+                                                }}>
+                                                    • {hint}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
-                        <button type="submit" className="btn-primary" style={{ width: '100%' }} disabled={loading}>Next: Setup 2FA</button>
+                        <button type="submit" className="btn-primary" style={{ width: '100%' }} disabled={loading}>Next: 2FA Setup</button>
                     </form>
                 )}
 
                 {step === 2 && (
-                    <form onSubmit={handleConfirm2FA} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                    <form onSubmit={handleConfirm2FA} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                        {/* Important security warning (TOTP single-setup) */}
+                        <div style={{
+                            background: 'rgba(239, 68, 68, 0.12)',
+                            border: '1px solid rgba(239, 68, 68, 0.4)',
+                            borderRadius: '10px',
+                            padding: '1rem',
+                            color: '#fca5a5',
+                            fontSize: '0.85rem',
+                            lineHeight: 1.5,
+                            textAlign: 'left'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'bold', marginBottom: '0.4rem', color: '#ef4444' }}>
+                                <FaExclamationTriangle style={{ fontSize: '1.1rem', flexShrink: 0 }} />
+                                <span>CRITICAL SECURITY RULE</span>
+                            </div>
+                            TOTP (two-factor authentication) can be set up <strong>only once</strong>.
+                            If you lose this secret key or the QR code, the <strong>password and 2FA can never be reset</strong> under the security policy!
+                            After scanning the QR code, back up the secret key text somewhere safe and offline.
+                        </div>
+
                         <div style={{ textAlign: 'center' }}>
-                            <p style={{ marginBottom: '1rem' }}>Scan this QR Code with your Authenticator App</p>
+                            <p style={{ marginBottom: '1rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                                Scan this QR code with your authenticator app (Google Authenticator, Aegis, 1Password, etc.):
+                            </p>
                             {qr ? (
                                 <>
-                                    <div style={{ background: 'white', padding: '10px', borderRadius: '12px', display: 'inline-block', marginBottom: '1rem' }}>
+                                    <div style={{ background: 'white', padding: '10px', borderRadius: '12px', display: 'inline-block', marginBottom: '0.75rem' }}>
                                         <img src={`data:image/png;base64,${qr}`} alt="QR Code" style={{ display: 'block' }} />
                                     </div>
-                                    <div style={{ fontFamily: 'monospace', background: 'rgba(0,0,0,0.3)', padding: '0.5rem', borderRadius: '4px', fontSize: '0.9rem', color: '#fbbf24' }}>
+                                    <div style={{ fontFamily: 'monospace', background: 'rgba(0,0,0,0.35)', padding: '0.5rem', borderRadius: '6px', fontSize: '0.85rem', color: '#fbbf24', letterSpacing: '0.05em' }}>
                                         {secret}
                                     </div>
                                 </>
-                            ) : <div>Loading QR...</div>}
+                            ) : <div>Loading QR code...</div>}
                         </div>
 
                         <div>
-                            <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Enter 2FA Code</label>
+                            <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Enter the 6-digit verification code</label>
                             <input
                                 type="text"
                                 className="input-field"
@@ -298,7 +384,7 @@ export default function Setup() {
                         <div style={{ display: 'flex', gap: '1rem' }}>
                             <button type="button" className="btn-text" onClick={() => setStep(1)} disabled={loading}>Back</button>
                             <button type="submit" className="btn-primary" disabled={loading} style={{ flex: 1 }}>
-                                {loading ? 'Verifying...' : 'Verify & Continue'}
+                                {loading ? 'Verifying...' : 'Verify and Finish'}
                             </button>
                         </div>
                     </form>
