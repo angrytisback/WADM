@@ -17,6 +17,31 @@ pub struct AcmeIssueResult {
     pub expires_at: i64,
 }
 
+/// ACME directory: `WADM_ACME_DIRECTORY_URL` (private CA / test server such as Pebble) wins, then
+/// `WADM_ACME_STAGING=1`, otherwise Let's Encrypt production.
+fn acme_directory_url() -> String {
+    if let Ok(url) = std::env::var("WADM_ACME_DIRECTORY_URL") {
+        let url = url.trim();
+        if !url.is_empty() {
+            return url.to_string();
+        }
+    }
+    if std::env::var("WADM_ACME_STAGING").unwrap_or_default() == "1" {
+        LetsEncrypt::Staging.url().to_string()
+    } else {
+        LetsEncrypt::Production.url().to_string()
+    }
+}
+
+/// Account builder that trusts the extra root in `WADM_ACME_CA_FILE` (PEM) when set, for ACME
+/// servers that use a private PKI.
+fn acme_account_builder() -> Result<instant_acme::AccountBuilder, instant_acme::Error> {
+    match std::env::var("WADM_ACME_CA_FILE") {
+        Ok(path) if !path.trim().is_empty() => Account::builder_with_root(path.trim()),
+        _ => Account::builder(),
+    }
+}
+
 pub async fn issue_letsencrypt_certificate<F>(
     domain: &str,
     email: &str,
@@ -38,11 +63,7 @@ where
 
     progress_cb(10, "Connecting to Let's Encrypt directory...");
 
-    let directory_url = if std::env::var("WADM_ACME_STAGING").unwrap_or_default() == "1" {
-        LetsEncrypt::Staging.url().to_string()
-    } else {
-        LetsEncrypt::Production.url().to_string()
-    };
+    let directory_url = acme_directory_url();
 
     let certs_dir = get_certs_dir();
     let account_file = certs_dir.join("account.json");
@@ -52,7 +73,7 @@ where
         match std::fs::read_to_string(&account_file) {
             Ok(content) => match serde_json::from_str::<AccountCredentials>(&content) {
                 Ok(creds) => {
-                    match Account::builder()
+                    match acme_account_builder()
                         .map_err(|e| format!("Failed to create AccountBuilder: {}", e))?
                         .from_credentials(creds)
                         .await
@@ -77,7 +98,7 @@ where
         None => {
             progress_cb(20, "Registering new ACME account with Let's Encrypt...");
             let mailto = format!("mailto:{}", email);
-            let (new_account, credentials) = Account::builder()
+            let (new_account, credentials) = acme_account_builder()
                 .map_err(|e| format!("Failed to create AccountBuilder: {}", e))?
                 .create(
                     &NewAccount {

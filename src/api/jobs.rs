@@ -863,10 +863,11 @@ impl JobManager {
             })
             .map_err(|e| format!("Failed to update SSL database: {}", e))?;
 
-        let _ = ssl_db.set_enabled(true, true);
-
+        // Same policy as the custom/self-signed paths: issuing a certificate never
+        // flips the panel to HTTPS on its own (that would lock out clients that
+        // cannot reach the new hostname). The admin enables HTTPS explicitly.
         Ok(format!(
-            "Let's Encrypt certificate for {} successfully issued and activated",
+            "Let's Encrypt certificate for {} successfully issued. Use \"Enable HTTPS\" and restart WADM to switch the panel to TLS.",
             domain
         ))
     }
@@ -912,18 +913,7 @@ impl JobManager {
 }
 
 pub fn get_wadm_db_path() -> PathBuf {
-    if let Ok(data_dir) = std::env::var("WADM_DATA_DIR") {
-        let p = PathBuf::from(data_dir);
-        let _ = std::fs::create_dir_all(&p);
-        return p.join("wadm.db");
-    }
-    let system_dir = std::path::Path::new("/var/lib/wadm");
-    if system_dir.exists() && std::fs::create_dir_all(system_dir).is_ok() {
-        return system_dir.join("wadm.db");
-    }
-    let local_dir = std::env::current_dir().unwrap_or_default().join("data");
-    let _ = std::fs::create_dir_all(&local_dir);
-    local_dir.join("wadm.db")
+    crate::korgan::config::resolve_data_dir().join("wadm.db")
 }
 
 // ============================================================================
