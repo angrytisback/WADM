@@ -7,6 +7,48 @@ use serde::{Deserialize, Serialize};
 
 use std::process::Command;
 
+/// Path of the Docker daemon socket: `DOCKER_HOST=unix://...` when set, otherwise the
+/// default `/var/run/docker.sock`.
+fn docker_socket_path(docker_host: Option<&str>) -> std::path::PathBuf {
+    match docker_host.and_then(|h| h.strip_prefix("unix://")) {
+        Some(path) if !path.is_empty() => std::path::PathBuf::from(path),
+        _ => std::path::PathBuf::from("/var/run/docker.sock"),
+    }
+}
+
+/// Whether this process can talk to the Docker daemon itself (for example through a
+/// mounted `/var/run/docker.sock` inside a container). Connecting is the exact access
+/// check, so group membership and read-only mounts are handled correctly.
+pub fn docker_daemon_reachable() -> bool {
+    let host = std::env::var("DOCKER_HOST").ok();
+    std::os::unix::net::UnixStream::connect(docker_socket_path(host.as_deref())).is_ok()
+}
+
+/// Builds `program args...`, wrapped in `sudo -n` unless the daemon is reachable
+/// directly. Containerised deployments have no sudo policy (and often run with
+/// `no-new-privileges`), but do have the daemon socket.
+fn privileged_command(direct: bool, program: &str, args: &[&str]) -> Command {
+    if direct {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    } else {
+        let mut cmd = Command::new("sudo");
+        cmd.arg("-n").arg(program).args(args);
+        cmd
+    }
+}
+
+/// `docker <args>` as the current user when the daemon socket is usable, else via sudo.
+pub fn docker_command(args: &[&str]) -> Command {
+    privileged_command(docker_daemon_reachable(), "docker", args)
+}
+
+/// Legacy standalone `docker-compose <args>` with the same privilege handling.
+pub fn docker_compose_v1_command(args: &[&str]) -> Command {
+    privileged_command(docker_daemon_reachable(), "docker-compose", args)
+}
+
 #[derive(Serialize)]
 struct ContainerInfo {
     id: String,
@@ -258,8 +300,10 @@ pub async fn get_status() -> impl Responder {
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    let mut running = false;
-    if installed {
+    // A reachable daemon socket means Docker is running even where there is no systemd
+    // (containers); otherwise ask systemd.
+    let mut running = installed && docker_daemon_reachable();
+    if installed && !running {
         if let Ok(output) = Command::new("sudo")
             .args(["-n", "systemctl", "is-active", "docker"])
             .output()
@@ -343,5 +387,43 @@ pub async fn start_service(
             );
             HttpResponse::InternalServerError().json(format!("Error: {}", e))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_docker_socket_path_resolution() {
+        assert_eq!(
+            docker_socket_path(None),
+            std::path::PathBuf::from("/var/run/docker.sock")
+        );
+        assert_eq!(
+            docker_socket_path(Some("unix:///run/user/1000/docker.sock")),
+            std::path::PathBuf::from("/run/user/1000/docker.sock")
+        );
+        assert_eq!(
+            docker_socket_path(Some("tcp://10.0.0.5:2375")),
+            std::path::PathBuf::from("/var/run/docker.sock")
+        );
+    }
+
+    #[test]
+    fn test_privileged_command_only_uses_sudo_when_the_socket_is_unreachable() {
+        let direct = privileged_command(true, "docker", &["compose", "up", "-d"]);
+        assert_eq!(direct.get_program(), "docker");
+        assert_eq!(
+            direct.get_args().collect::<Vec<_>>(),
+            ["compose", "up", "-d"]
+        );
+
+        let wrapped = privileged_command(false, "docker", &["compose", "up", "-d"]);
+        assert_eq!(wrapped.get_program(), "sudo");
+        assert_eq!(
+            wrapped.get_args().collect::<Vec<_>>(),
+            ["-n", "docker", "compose", "up", "-d"]
+        );
     }
 }

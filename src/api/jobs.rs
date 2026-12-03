@@ -691,9 +691,8 @@ impl JobManager {
             ),
         );
 
-        let mut cmd1 = Command::new("sudo");
-        cmd1.args(["-n", "docker-compose", "up", "-d"])
-            .current_dir(app_dir);
+        let mut cmd1 = Command::from(crate::api::docker::docker_compose_v1_command(&["up", "-d"]));
+        cmd1.current_dir(app_dir);
 
         let res1 = Self::stream_command_output(job_id, cmd1, db, tx_log, 50).await;
         if res1.is_err() {
@@ -701,9 +700,9 @@ impl JobManager {
                 job_id,
                 "docker-compose failed, falling back to 'docker compose'...",
             );
-            let mut cmd2 = Command::new("sudo");
-            cmd2.args(["-n", "docker", "compose", "up", "-d"])
-                .current_dir(app_dir);
+            let mut cmd2 =
+                Command::from(crate::api::docker::docker_command(&["compose", "up", "-d"]));
+            cmd2.current_dir(app_dir);
             Self::stream_command_output(job_id, cmd2, db, tx_log, 75).await?;
         }
 

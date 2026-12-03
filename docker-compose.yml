@@ -25,6 +25,11 @@ services:
     # Do not run as root inside the container.
     # The image creates user/group wadm (uid=100, gid=101, Debian-slim).
     user: "100:101"
+    # The docker socket is usually root:docker (mode 660). Add the host docker group GID so the
+    # non-root panel user can reach it, e.g. `group_add: ["${DOCKER_GID:-999}"]`
+    # (find it with: stat -c %g /var/run/docker.sock).
+    group_add:
+      - "${DOCKER_GID:-999}"
     security_opt:
       - no-new-privileges:true
     read_only: true

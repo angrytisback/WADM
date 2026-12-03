@@ -3,7 +3,6 @@ use log::info;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::TcpListener;
-use std::process::Command;
 use std::sync::Arc;
 
 use crate::apps::manifest::get_app_templates;
@@ -262,16 +261,14 @@ pub async fn uninstall_app(
 
     let dir_clone = app_dir.clone();
     let success = actix_web::web::block(move || {
-        let mut cmd1 = Command::new("sudo");
-        cmd1.args(["-n", "docker-compose", "down", "-v"])
-            .current_dir(&dir_clone);
+        let mut cmd1 = crate::api::docker::docker_compose_v1_command(&["down", "-v"]);
+        cmd1.current_dir(&dir_clone);
         if cmd1.output().map(|o| o.status.success()).unwrap_or(false) {
             return true;
         }
 
-        let mut cmd2 = Command::new("sudo");
-        cmd2.args(["-n", "docker", "compose", "down", "-v"])
-            .current_dir(&dir_clone);
+        let mut cmd2 = crate::api::docker::docker_command(&["compose", "down", "-v"]);
+        cmd2.current_dir(&dir_clone);
         cmd2.output().map(|o| o.status.success()).unwrap_or(false)
     })
     .await

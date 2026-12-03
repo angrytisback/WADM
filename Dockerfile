@@ -47,6 +47,9 @@ RUN touch src/main.rs src/lib.rs crates/korgan/src/main.rs crates/korgan/src/lib
 # =============================================================================
 # Stage 3: Runtime Image
 # =============================================================================
+# Docker CLI + compose v2 plugin (static binaries) for App Store deployments
+FROM docker:28-cli AS docker-cli
+
 FROM debian:bookworm-slim AS runtime
 
 # Runtime dependencies. WADM's package/firewall drivers speak apt/dnf/pacman and
@@ -64,6 +67,10 @@ RUN apt-get update && \
 # Dedicated service user (uid 100 / gid 101 matches docker-compose.yml)
 RUN groupadd --system --gid 101 wadm && \
     useradd --system --uid 100 --gid wadm --home-dir /var/lib/wadm --shell /usr/sbin/nologin wadm
+
+# Docker CLI and compose plugin: lets the panel run `docker compose` against the mounted socket
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 
 WORKDIR /opt/wadm
 
