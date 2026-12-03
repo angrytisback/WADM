@@ -17,6 +17,8 @@ pub struct GpuStats {
     pub vendor: String,
     pub pci_id: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub power_watts: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -68,63 +70,61 @@ fn get_pci_gpus() -> Vec<String> {
 }
 
 fn fill_nvidia_stats(stats: &mut GpuStats, pci_id: &str) {
-    let output = Command::new("sudo")
-        .args([
-            "-n",
-            "nvidia-smi",
-            "-i",
-            pci_id,
-            "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-            "--format=csv,noheader,nounits",
-        ])
-        .output();
+    let try_commands = [
+        // 1. Try directly without sudo (preferred for standard non-root environments)
+        Command::new("nvidia-smi")
+            .args([
+                "-i",
+                pci_id,
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits",
+            ])
+            .output(),
+        // 2. Try with sudo -n
+        Command::new("sudo")
+            .args([
+                "-n",
+                "nvidia-smi",
+                "-i",
+                pci_id,
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits",
+            ])
+            .output(),
+        // 3. Fallback without -i in case PCI mapping differs
+        Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits",
+            ])
+            .output(),
+    ];
 
-    if let Ok(o) = output {
+    for o in try_commands.into_iter().flatten() {
         if o.status.success() {
             let stdout = String::from_utf8_lossy(&o.stdout);
             if let Some(line) = stdout.lines().next() {
                 let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
                 if parts.len() >= 5 {
                     stats.name = parts[0].to_string();
-                    let load_str = parts[1].replace("%", "").trim().to_string();
+                    let load_str = parts[1].replace('%', "").trim().to_string();
                     stats.load = load_str.parse().unwrap_or(0.0);
                     stats.vram_used = parts[2].parse().unwrap_or(0) * 1024 * 1024;
                     stats.vram_total = parts[3].parse().unwrap_or(0) * 1024 * 1024;
                     stats.temp = parts[4].parse().unwrap_or(0.0);
-                    stats.pci_id = pci_id.to_string();
-                }
-            }
-        } else {
-            stats.error = Some("nvidia-smi failed".to_string());
-        }
-    } else {
-        // Fallback: try without -i if specific PCI ID fails
-        if let Ok(o) = Command::new("sudo")
-            .args([
-                "-n",
-                "nvidia-smi",
-                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-                "--format=csv,noheader,nounits",
-            ])
-            .output()
-        {
-            if o.status.success() {
-                let stdout = String::from_utf8_lossy(&o.stdout);
-                // We pick the first one if we can't find the specific one, or better, try to match by name
-                if let Some(line) = stdout.lines().next() {
-                    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-                    if parts.len() >= 5 {
-                        stats.load = parts[1].replace("%", "").trim().parse().unwrap_or(0.0);
-                        stats.vram_used = parts[2].parse().unwrap_or(0) * 1024 * 1024;
-                        stats.vram_total = parts[3].parse().unwrap_or(0) * 1024 * 1024;
-                        stats.temp = parts[4].parse().unwrap_or(0.0);
+                    if parts.len() >= 6 {
+                        stats.power_watts = parts[5].parse().ok();
                     }
+                    stats.pci_id = pci_id.to_string();
+                    stats.error = None;
+                    return;
                 }
             }
         }
-        if stats.load == 0.0 && stats.error.is_none() {
-            stats.error = Some("nvidia-smi not found".to_string());
-        }
+    }
+
+    if stats.load == 0.0 && stats.error.is_none() {
+        stats.error = Some("nvidia-smi query failed".to_string());
     }
 }
 
@@ -368,6 +368,7 @@ pub fn get_gpu_stats() -> Vec<GpuStats> {
                     vendor: vendor.to_string(),
                     pci_id: String::new(),
                     error: None,
+                    power_watts: None,
                 };
 
                 if let Ok(pci_link) = std::fs::read_link(card_path.join("device")) {
@@ -417,6 +418,7 @@ pub fn get_gpu_stats() -> Vec<GpuStats> {
                 vendor: vendor.to_string(),
                 pci_id: pci_id.clone(),
                 error: Some("Driver not active".to_string()),
+                power_watts: None,
             });
         }
     }
@@ -445,9 +447,11 @@ static CONTAINERS_CACHE: Lazy<Mutex<(u32, Instant)>> =
 
 pub fn parse_route_table(content: &str) -> Option<String> {
     for line in content.lines().skip(1) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() >= 2 && fields[1] == "00000000" {
-            return Some(fields[0].to_string());
+        let mut fields = line.split_whitespace();
+        if let (Some(iface), Some(dest)) = (fields.next(), fields.next()) {
+            if dest == "00000000" {
+                return Some(iface.to_string());
+            }
         }
     }
     None
@@ -467,10 +471,12 @@ fn get_default_interface() -> String {
         .output()
     {
         let stdout = String::from_utf8_lossy(&o.stdout);
-        let parts: Vec<&str> = stdout.split_whitespace().collect();
-        if let Some(pos) = parts.iter().position(|&p| p == "dev") {
-            if let Some(iface) = parts.get(pos + 1) {
-                return iface.to_string();
+        let mut iter = stdout.split_whitespace();
+        while let Some(part) = iter.next() {
+            if part == "dev" {
+                if let Some(iface) = iter.next() {
+                    return iface.to_string();
+                }
             }
         }
     }

@@ -429,7 +429,7 @@ function MainContent() {
     { id: 'dashboard', label: 'Dashboard', icon: FaTachometerAlt },
     { id: 'cluster', label: 'Cluster / Nodes', icon: FaNetworkWired, privileged: true },
     { id: 'usage', label: 'System Usage', icon: FaChartPie },
-    ...(stats?.gpus && stats.gpus.length > 0 ? [{ id: 'gpu', label: 'GPU Takip Paneli', icon: FaMicrochip }] : []),
+    ...(stats?.gpus && stats.gpus.length > 0 ? [{ id: 'gpu', label: 'GPU Monitor', icon: FaMicrochip }] : []),
     { id: 'info', label: 'System Info', icon: FaInfoCircle },
     { id: 'management', label: 'System', icon: FaCogs },
     { id: 'packages', label: 'Packages', icon: FaBoxOpen, privileged: true },

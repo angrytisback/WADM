@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { Job, JobSummary } from '../types';
+import { useAuth } from './AuthContext';
 
 interface JobContextType {
     activeJobId: string | null;
@@ -38,7 +39,10 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
+    const { isAuthenticated } = useAuth();
+
     useEffect(() => {
+        if (!isAuthenticated) return;
         let isCancelled = false;
         const loadInitial = async () => {
             try {
@@ -56,7 +60,7 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
         return () => {
             isCancelled = true;
         };
-    }, []);
+    }, [isAuthenticated]);
 
     const trackJob = useCallback((jobId: string, title?: string) => {
         const resolvedTitle = title || 'Background Operation';

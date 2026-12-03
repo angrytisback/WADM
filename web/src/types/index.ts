@@ -7,6 +7,7 @@ export interface GpuStats {
     vendor: string;
     pci_id: string;
     error?: string;
+    power_watts?: number;
 }
 
 export interface SystemStats {

@@ -61,6 +61,7 @@ export function StatsProvider({ children }: { children: React.ReactNode }) {
         })
     );
     const lastNetworkRef = useRef<{ rx: number, tx: number, time: number } | null>(null);
+    const consecutiveErrorsRef = useRef<number>(0);
 
     // Reset charts and stats when active node changes
     useEffect(() => {
@@ -201,6 +202,7 @@ export function StatsProvider({ children }: { children: React.ReactNode }) {
                 }
 
                 // Connection successfully established
+                consecutiveErrorsRef.current = 0;
                 reconnectDelay = 1000;
                 setServerOffline(false);
 
@@ -241,8 +243,11 @@ export function StatsProvider({ children }: { children: React.ReactNode }) {
                     return;
                 }
 
-                console.warn('Telemetry SSE connection interrupted, attempting reconnect...', err);
-                setServerOffline(true, 'Connection to WADM server lost (Reconnecting stream...)');
+                consecutiveErrorsRef.current += 1;
+                console.warn(`Telemetry SSE connection interrupted (attempt ${consecutiveErrorsRef.current}), attempting reconnect...`, err);
+                if (consecutiveErrorsRef.current >= 3) {
+                    setServerOffline(true, 'Connection to WADM server lost (Reconnecting stream...)');
+                }
             }
 
             // Exponential backoff reconnect
