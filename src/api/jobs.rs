@@ -67,6 +67,8 @@ pub enum JobTaskPayload {
         app_name: String,
         app_dir: PathBuf,
         _secure_pwd: String,
+        proxy_db: Arc<crate::proxy::db::ProxyDatabase>,
+        fresh_install: bool,
     },
     CommandExecution {
         cmd: String,
@@ -357,11 +359,27 @@ impl JobManager {
                         app_name,
                         app_dir,
                         _secure_pwd: _,
+                        proxy_db,
+                        fresh_install,
                     } => {
-                        Self::execute_app_install(
+                        let res = Self::execute_app_install(
                             &job_id, &app_id, &app_name, &app_dir, &db_clone, &tx_log,
                         )
-                        .await
+                        .await;
+                        if res.is_err() {
+                            let _ = db_clone.append_log(
+                                &job_id,
+                                "Deployment failed: rolling back route and files",
+                            );
+                            Self::teardown_failed_install(&app_dir).await;
+                            crate::api::apps::rollback_install(
+                                &proxy_db,
+                                &app_id,
+                                &app_dir,
+                                fresh_install,
+                            );
+                        }
+                        res
                     }
                     JobTaskPayload::CommandExecution {
                         cmd,
@@ -673,6 +691,17 @@ impl JobManager {
                 status.code()
             ))
         }
+    }
+
+    /// Best-effort `compose down -v` so a half-started stack does not linger after rollback.
+    async fn teardown_failed_install(app_dir: &std::path::Path) {
+        let dir = app_dir.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut cmd = crate::api::docker::docker_command(&["compose", "down", "-v"]);
+            cmd.current_dir(&dir);
+            let _ = cmd.output();
+        })
+        .await;
     }
 
     async fn execute_app_install(

@@ -1,6 +1,7 @@
 use actix_web::{web, HttpResponse, Responder};
 use log::info;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -17,22 +18,70 @@ pub fn is_port_available(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
+/// Serialises "pick a port + register its proxy route" so concurrent installs
+/// cannot be handed the same port.
+static PORT_ALLOC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn find_available_localhost_port() -> Result<u16, AppError> {
+    find_available_localhost_port_excluding(&HashSet::new())
+}
+
+/// Ports already claimed by registered proxy routes (the app may not be running yet,
+/// so a bind test alone would hand the same port out twice).
+fn used_proxy_ports(proxy_db: &ProxyDatabase) -> HashSet<u16> {
+    proxy_db
+        .list_routes()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            r.target_url
+                .rsplit(':')
+                .next()?
+                .trim_end_matches('/')
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+pub fn find_available_localhost_port_excluding(reserved: &HashSet<u16>) -> Result<u16, AppError> {
     // Search within private localhost block 18000..=18999
     for port in 18000..=18999 {
-        if is_port_available(port) {
+        if !reserved.contains(&port) && is_port_available(port) {
             return Ok(port);
         }
     }
     // Fallback: ephemeral OS-assigned loopback port
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
-        AppError::ExecutionFailed(format!("Failed to bind local loopback port: {}", e))
-    })?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| AppError::ExecutionFailed(e.to_string()))?
-        .port();
-    Ok(port)
+    for _ in 0..32 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
+            AppError::ExecutionFailed(format!("Failed to bind local loopback port: {}", e))
+        })?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| AppError::ExecutionFailed(e.to_string()))?
+            .port();
+        if !reserved.contains(&port) {
+            return Ok(port);
+        }
+    }
+    Err(AppError::ExecutionFailed(
+        "No free loopback port available".to_string(),
+    ))
+}
+
+/// Undo a failed or aborted install: drop the proxy route and, if this install created the
+/// app directory, remove it (with the generated credentials). A pre-existing install
+/// directory is left alone so a failed re-install cannot destroy a working app.
+pub fn rollback_install(
+    proxy_db: &ProxyDatabase,
+    app_id: &str,
+    app_dir: &std::path::Path,
+    fresh: bool,
+) {
+    let _ = proxy_db.delete_route_by_app_id(app_id);
+    if fresh {
+        let _ = fs::remove_dir_all(app_dir);
+    }
 }
 
 fn generate_secure_password() -> String {
@@ -224,11 +273,19 @@ pub async fn get_app_credentials(
     })
 }
 
+#[derive(Deserialize)]
+pub struct UninstallQuery {
+    /// Remove the files even when `docker compose down` failed.
+    #[serde(default)]
+    pub force: bool,
+}
+
 pub async fn uninstall_app(
     user: AuthenticatedUser,
     audit: web::Data<Arc<AuditLogger>>,
     proxy_db: web::Data<Arc<ProxyDatabase>>,
     path: web::Path<String>,
+    query: web::Query<UninstallQuery>,
 ) -> impl Responder {
     let id = path.into_inner();
 
@@ -248,10 +305,7 @@ pub async fn uninstall_app(
         return HttpResponse::BadRequest().json("Invalid app identifier");
     }
 
-    // 1. Remove proxy route from reverse proxy database
-    let _ = proxy_db.delete_route_by_app_id(&id);
-
-    // 2. Tear down Docker containers and clean files
+    // Tear down Docker containers first, then clean files and the proxy route
     let apps_dir = get_apps_dir();
     let app_dir = apps_dir.join(&id);
 
@@ -274,6 +328,24 @@ pub async fn uninstall_app(
     .await
     .unwrap_or(false);
 
+    if !success && !query.force {
+        // Deleting the compose file now would orphan running containers/volumes that can
+        // no longer be managed from the panel. Keep everything so the user can retry.
+        audit.log(
+            &user.username,
+            user.role.as_str(),
+            "APP_UNINSTALL",
+            Some(&id),
+            &user.client_ip,
+            "FAILED",
+            Some("Container teardown failed; app files kept (retry or use force=true)"),
+        );
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "Container teardown failed; the app was not removed. Check that Docker is reachable and retry, or pass force=true to delete the files anyway."
+        }));
+    }
+
+    let _ = proxy_db.delete_route_by_app_id(&id);
     let _ = fs::remove_dir_all(&app_dir);
 
     audit.log(
@@ -282,11 +354,11 @@ pub async fn uninstall_app(
         "APP_UNINSTALL",
         Some(&id),
         &user.client_ip,
-        "SUCCESS",
+        if success { "SUCCESS" } else { "PARTIAL" },
         if success {
             Some("Containers stopped and filesystem purged")
         } else {
-            Some("Removed from filesystem")
+            Some("Forced: teardown failed, files removed; containers may remain")
         },
     );
 
@@ -399,14 +471,17 @@ pub async fn install_app(
     let mut access_url = None;
 
     if template.ports.internal_web_port.is_some() {
-        let internal_port = match find_available_localhost_port() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to allocate available loopback port: {}", e);
-                return HttpResponse::InternalServerError()
-                    .json("Failed to allocate local port on 127.0.0.1");
-            }
-        };
+        // Hold the allocation lock until the route is stored (no `.await` inside).
+        let _alloc_guard = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let internal_port =
+            match find_available_localhost_port_excluding(&used_proxy_ports(&proxy_db)) {
+                Ok(p) => p,
+                Err(e) => {
+                    log::error!("Failed to allocate available loopback port: {}", e);
+                    return HttpResponse::InternalServerError()
+                        .json("Failed to allocate local port on 127.0.0.1");
+                }
+            };
         assigned_internal_port = Some(internal_port);
 
         let (domain, path_prefix, url_display) = if body.access_mode == "subdomain" {
@@ -446,7 +521,8 @@ pub async fn install_app(
     }
 
     let app_dir = wadm_dir.join(&template.id);
-    if !app_dir.exists() {
+    let fresh_install = !app_dir.exists();
+    if fresh_install {
         let _ = fs::create_dir_all(&app_dir);
     }
 
@@ -462,6 +538,7 @@ pub async fn install_app(
 
     let compose_file = app_dir.join("docker-compose.yml");
     if let Err(e) = fs::write(&compose_file, &customized_compose) {
+        rollback_install(&proxy_db, &template.id, &app_dir, fresh_install);
         return HttpResponse::InternalServerError()
             .json(format!("Failed to write compose file: {}", e));
     }
@@ -494,6 +571,8 @@ pub async fn install_app(
                 app_name: template.name.clone(),
                 app_dir: app_dir.clone(),
                 _secure_pwd: secure_pwd.clone(),
+                proxy_db: proxy_db.get_ref().clone(),
+                fresh_install,
             },
         )
         .await;
@@ -519,6 +598,7 @@ pub async fn install_app(
         }
         Err(e) => {
             log::error!("Failed to enqueue app install: {}", e);
+            rollback_install(&proxy_db, &template.id, &app_dir, fresh_install);
             audit.log(
                 &user.username,
                 user.role.as_str(),
@@ -548,6 +628,44 @@ mod tests {
         assert!(ids.contains(&"jellyfin".to_string()));
         assert!(ids.contains(&"wordpress".to_string()));
         assert!(ids.contains(&"portainer".to_string()));
+    }
+
+    fn route(app: &str, port: u16) -> ProxyRoute {
+        ProxyRoute {
+            id: format!("id-{app}"),
+            app_id: app.to_string(),
+            domain: None,
+            path_prefix: Some(format!("/apps/{app}")),
+            target_url: format!("http://127.0.0.1:{port}"),
+            websocket_support: true,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_port_allocation_skips_ports_reserved_by_proxy_routes() {
+        let db = ProxyDatabase::new_in_memory().unwrap();
+        db.create_or_update_route(&route("a", 18000)).unwrap();
+        db.create_or_update_route(&route("b", 18001)).unwrap();
+        let used = used_proxy_ports(&db);
+        assert!(used.contains(&18000) && used.contains(&18001));
+        let port = find_available_localhost_port_excluding(&used).unwrap();
+        assert!(!used.contains(&port));
+    }
+
+    #[test]
+    fn test_rollback_removes_route_and_only_fresh_dirs() {
+        let db = ProxyDatabase::new_in_memory().unwrap();
+        db.create_or_update_route(&route("a", 18000)).unwrap();
+        let tmp = std::env::temp_dir().join(format!("wadm-rb-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        rollback_install(&db, "a", &tmp, false);
+        assert!(db.get_route_by_app_id("a").unwrap().is_none());
+        assert!(tmp.exists(), "pre-existing install dir must be kept");
+
+        rollback_install(&db, "a", &tmp, true);
+        assert!(!tmp.exists(), "fresh install dir must be removed");
     }
 
     #[test]

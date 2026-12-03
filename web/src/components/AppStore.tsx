@@ -160,9 +160,21 @@ export const AppStore: React.FC = () => {
 
     setInstalling((prev) => ({ ...prev, [id]: true }));
     try {
-      const res = await fetch(`/api/apps/${id}/uninstall`, {
+      let res = await fetch(`/api/apps/${id}/uninstall`, {
         method: 'POST',
       });
+      if (!res.ok && res.status === 500) {
+        // Container teardown failed; the server kept the files. Offer a forced removal.
+        if (
+          window.confirm(
+            `Containers of ${name} could not be stopped, so the app was kept. Remove its files anyway? Running containers may be left behind.`
+          )
+        ) {
+          res = await fetch(`/api/apps/${id}/uninstall?force=true`, {
+            method: 'POST',
+          });
+        }
+      }
       if (res.ok) {
         addToast(`${name} has been removed.`, 'success');
         setStatusMap((prev) => ({ ...prev, [id]: { installed: false } }));
