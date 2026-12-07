@@ -23,8 +23,7 @@ wadm/
 ├── Cargo.toml                      # Workspace manifest (members = [".", "crates/korgan"])
 ├── Dockerfile                      # Multi-stage build (Rust musl builder + Debian-slim runtime)
 ├── ARCHITECTURE.md                 # This document (Single Source of Truth)
-├── docs/reports/PROJECT.md         # Korgan integration feature & milestone ledger
-├── docs/reports/AUDIT_REPORT.md    # Live Docker (root) security & functional audit report
+├── docs/                           # User guide, internals, API reference, glossary, ADRs
 ├── crates/korgan/                  # Integrated Korgan IAM crate (Rust 2024, Axum 0.8)
 │   ├── migrations/                 # PostgreSQL migrations
 │   ├── migrations_sqlite/          # Embedded SQLite migrations

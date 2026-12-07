@@ -1,33 +1,33 @@
-# ADR 0004: Modüler API Katmanı Sınırları ve Asenkron Yük Devretme
+# ADR 0004: Modular API Layer Boundaries and Asynchronous Offloading
 
-## Durum
+## Status
 
-Kabul Edildi
+Accepted
 
-## Bağlam
+## Context
 
-WADM kod tabanında API katmanı büyüdükçe, sorumlulukların karıştığı ve modüller arası bağımlılıkların yanlış yönde aktığı yapısal sorunlar ortaya çıktı:
+As the API layer in the WADM codebase grew, structural problems emerged where responsibilities became mixed and cross-module dependencies flowed in the wrong direction:
 
-1. **Karışık iş alanı ve kalıcılık mantığı:** `src/api/jobs.rs` dosyası, iş (job) alanı mantığını doğrudan veritabanı kalıcılığı ve HTTP denetleyicileriyle birleştiriyordu. Bu karışıklık, `ssl/renewal.rs`, `plugins/installer.rs` ve `cluster/agent.rs` gibi alt seviye modüllerin `crate::api::jobs` üzerine yukarı yönlü bağımlılık geliştirmesine neden oldu. Bu, katmanlı mimarinin temel ilkesi olan "bağımlılıklar içe doğru akmalıdır" kuralını ihlal ediyordu.
+1. **Mixed business-domain and persistence logic:** The `src/api/jobs.rs` file combined job business-domain logic directly with database persistence and HTTP controllers. This mixing caused lower-level modules such as `ssl/renewal.rs`, `plugins/installer.rs`, and `cluster/agent.rs` to develop upward dependencies on `crate::api::jobs`. This violated the fundamental layered-architecture principle that "dependencies should flow inward."
 
-2. **Şişmiş modül:** `src/api/system.rs` dosyası 2.128 satıra ulaşmıştı. Tek bir dosyada bu kadar çok sorumluluğun bir arada bulunması, bakımı zorlaştırıyor, kod incelemelerini geciktiriyor ve değişikliklerin yan etkilerini öngörmeyi zorlaştırıyordu.
+2. **Bloated module:** The `src/api/system.rs` file had reached 2,128 lines. Having so many responsibilities in a single file made maintenance difficult, delayed code reviews, and made it harder to predict the side effects of changes.
 
-3. **Asenkron işleyicilerde engelleyici çağrılar:** Asenkron HTTP işleyicileri, doğrudan `std::fs` ve `std::process::Command` gibi engelleyici (blocking) API'leri çağırıyordu. Bu çağrılar Tokio çalışan iş parçacıklarını (worker thread) bloke ederek, yüksek eşzamanlılık altında gecikmelere ve işlemci açlığına yol açıyordu.
+3. **Blocking calls in asynchronous handlers:** Asynchronous HTTP handlers were directly calling blocking APIs such as `std::fs` and `std::process::Command`. These calls blocked Tokio worker threads, leading to latency and CPU starvation under high concurrency.
 
-## Karar
+## Decision
 
-Yukarıdaki sorunları çözmek için üç ana yapısal karar alınmıştır:
+Three main structural decisions were made to address the problems above:
 
-1. **İş kalıcılığının ayrıştırılması:** İş kalıcılığı, tür tanımları ve günlük olayları `src/jobs/` altına taşınacaktır. `jobs` ile `plugins` arasındaki döngüsel bağımlılık, paylaşılan bir `JobProgressSink` soyutlaması ve temiz bir alan sınırı aracılığıyla kırılacaktır. Böylece `src/api/jobs.rs` yalnızca HTTP'ye özgü sorumlulukları üstlenecektir.
+1. **Separation of job persistence:** Job persistence, type definitions, and event logs will be moved under `src/jobs/`. The circular dependency between `jobs` and `plugins` will be broken through a shared `JobProgressSink` abstraction and a clean domain boundary. Thus `src/api/jobs.rs` will take on only HTTP-specific responsibilities.
 
-2. **`src/api/system.rs` dosyasının bölünmesi:** Şişmiş `src/api/system.rs` dosyası, `src/api/system/` altında odaklanmış alt modüllere ayrılacak ve `mod.rs` üzerinden temiz bir şekilde yeniden dışa aktarılacaktır. Bu, modülün iç yapısını düzenlerken dışarıya karşı mevcut genel API yüzeyini koruyacaktır.
+2. **Splitting `src/api/system.rs`:** The bloated `src/api/system.rs` file will be split into focused submodules under `src/api/system/` and re-exported cleanly through `mod.rs`. This will preserve the existing public API surface externally while reorganizing the module's internal structure.
 
-3. **Engelleyici işlemlerin asenkron yük devretmesi:** Asenkron sıcak yollarda (hot path) doğrudan çağrılan `std::fs` ve `std::process::Command` gibi engelleyici işlemler, `tokio::task::spawn_blocking` kullanılarak ayrı bir engelleme havuzuna (blocking pool) devredilecektir. Bu, Tokio çalışan iş parçacıklarının serbest kalmasını ve sistemin eşzamanlı yük altında duyarlı kalmasını sağlayacaktır.
+3. **Asynchronous offloading of blocking operations:** Blocking operations such as `std::fs` and `std::process::Command` that are called directly on asynchronous hot paths will be offloaded to a separate blocking pool using `tokio::task::spawn_blocking`. This will free up Tokio worker threads and keep the system responsive under concurrent load.
 
-## Sonuçlar
+## Consequences
 
-- **Temiz içe dönük bağımlılık grafiği:** Alt seviye modüller artık `crate::api::jobs` üzerine yukarı yönlü bağımlılık geliştirmeyecek; bağımlılıklar içe doğru akacaktır. `src/jobs/` modülü, hem API katmanı hem de alt seviye modüller tarafından kullanılabilecek ortak bir alan katmanı sağlayacaktır.
+- **Clean inward dependency graph:** Lower-level modules will no longer develop upward dependencies on `crate::api::jobs`; dependencies will flow inward. The `src/jobs/` module will provide a shared domain layer usable by both the API layer and lower-level modules.
 
-- **Sıfır genel API kırılması:** `src/api/system/` altındaki bölünmüş modüller `mod.rs` aracılığıyla temiz bir şekilde yeniden dışa aktarılacak, böylece mevcut çağrı noktaları ve genel API yüzeyi değişmeden korunacaktır. Dışarıya karşı davranışsal bir değişiklik olmayacaktır.
+- **Zero public API breakage:** The split modules under `src/api/system/` will be re-exported cleanly through `mod.rs`, so existing call sites and the public API surface will be preserved unchanged. There will be no behavioral change externally.
 
-- **Engellemesiz Tokio çalışan iş parçacıkları:** `spawn_blocking` kullanımı sayesinde engelleyici dosya sistemi ve süreç çağrıları, Tokio'nun çalışan iş parçacıklarını bloke etmeyecek; bu da eşzamanlı istekler altında daha iyi gecikme ve verim sağlayacaktır.
+- **Unblocked Tokio worker threads:** Thanks to the use of `spawn_blocking`, blocking filesystem and process calls will not block Tokio's worker threads; this will provide better latency and throughput under concurrent requests.

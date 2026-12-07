@@ -33,7 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docker CLI + compose plugin in the runtime image; `DOCKER_GID` / `group_add` support.
 - `WADM_PUBLIC_URL`, `WADM_ACME_DIRECTORY_URL`, `WADM_ACME_CA_FILE` environment variables.
 - GPU monitor page (power draw), mailserver & webmail app template (with dynamic `{{DOMAIN}}` interpolation and validation).
-- `docs/reports/KAPANIS_RAPORU.md`: review closing document with verification summary and remaining gaps.
 
 ### Changed
 - Setup, user management (including `UserManagement` cleanup), system management and server-status UI strings are now English.
