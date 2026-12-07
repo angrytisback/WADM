@@ -6,6 +6,7 @@ pub mod audit;
 pub mod auth;
 pub mod cluster;
 pub mod drivers;
+pub mod jobs;
 pub mod korgan;
 pub mod middleware;
 pub mod plugins;

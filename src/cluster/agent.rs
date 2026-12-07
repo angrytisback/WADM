@@ -26,12 +26,11 @@ pub async fn run_agent(hub_url: String, mut token: String, node_name: Option<Str
         metrics_sender,
     });
 
-    let db_path = crate::api::jobs::get_wadm_db_path();
+    let db_path = crate::jobs::get_wadm_db_path();
     let job_db = Arc::new(
-        crate::api::jobs::JobDatabase::new(db_path)
-            .expect("Failed to initialize Agent Job database"),
+        crate::jobs::JobDatabase::new(db_path).expect("Failed to initialize Agent Job database"),
     );
-    let job_manager = crate::api::jobs::JobManager::new(job_db);
+    let job_manager = crate::jobs::JobManager::new(job_db);
 
     let hostname = System::host_name().unwrap_or_else(|| "unknown-host".to_string());
     let name = node_name.unwrap_or_else(|| hostname.clone());
@@ -212,7 +211,7 @@ async fn handle_rpc(
     method: &str,
     params: serde_json::Value,
     app_state: &Arc<AppState>,
-    job_manager: &Arc<crate::api::jobs::JobManager>,
+    job_manager: &Arc<crate::jobs::JobManager>,
 ) -> (Option<serde_json::Value>, Option<String>) {
     match method {
         "get_stats" => {
@@ -368,7 +367,7 @@ async fn handle_rpc(
                 .and_then(|v| v.as_str())
                 .unwrap_or("Remote cluster command");
 
-            let payload = crate::api::jobs::JobTaskPayload::CommandExecution {
+            let payload = crate::jobs::JobTaskPayload::CommandExecution {
                 cmd: cmd.to_string(),
                 args: vec![],
                 output_file: None,

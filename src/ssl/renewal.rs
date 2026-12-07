@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::time::{sleep, Duration};
 
 use super::db::SslDatabase;
-use crate::api::jobs::{JobManager, JobTaskPayload};
+use crate::jobs::{JobManager, JobTaskPayload};
 
 pub fn start_renewal_daemon(ssl_db: Arc<SslDatabase>, job_manager: Arc<JobManager>) {
     tokio::spawn(async move {

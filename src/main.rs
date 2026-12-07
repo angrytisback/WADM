@@ -5,7 +5,7 @@ use sysinfo::{Networks, System};
 use wadm::api::auth::load_auth_store;
 use wadm::api::monitor::AppState;
 use wadm::middleware::Auth;
-use wadm::{api, audit, auth, cluster, drivers, health_check, plugins, proxy, ssl};
+use wadm::{api, audit, auth, cluster, drivers, health_check, jobs, plugins, proxy, ssl};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -110,10 +110,10 @@ async fn main() -> std::io::Result<()> {
 
     api::monitor::start_telemetry_loop(app_state.clone());
 
-    let db_path = api::jobs::get_wadm_db_path();
+    let db_path = jobs::get_wadm_db_path();
     log::info!("Initializing SQLite database at: {:?}", db_path);
     let job_db = std::sync::Arc::new(
-        api::jobs::JobDatabase::new(db_path.clone()).expect("Failed to initialize SQLite database"),
+        jobs::JobDatabase::new(db_path.clone()).expect("Failed to initialize SQLite database"),
     );
 
     let ssl_db = std::sync::Arc::new(
@@ -125,7 +125,7 @@ async fn main() -> std::io::Result<()> {
     let challenge_store_data = web::Data::new(challenge_store.clone());
 
     let job_manager =
-        api::jobs::JobManager::new_with_ssl(job_db, challenge_store.clone(), ssl_db.clone());
+        jobs::JobManager::new_with_ssl(job_db, challenge_store.clone(), ssl_db.clone());
     let job_manager_data = web::Data::new(job_manager.clone());
 
     // Start auto-renewal daemon
