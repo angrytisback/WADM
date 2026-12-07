@@ -541,7 +541,7 @@ function MainContent() {
 
         <div style={{ padding: '1rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span style={{ color: 'var(--text-primary)', fontSize: '0.85rem', fontWeight: 600 }}>v0.98.0</span>
+            <span style={{ color: 'var(--text-primary)', fontSize: '0.85rem', fontWeight: 600 }}>v0.99.0</span>
             <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>Stable Build</span>
           </div>
           <button

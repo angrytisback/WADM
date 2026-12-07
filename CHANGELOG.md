@@ -9,11 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.99.0] - 2026-12-07
+
 ### Security
+- Embedded Korgan IAM v0.26.1 engine (`crates/korgan`, `/api/v1/*`, `/api/korgan/*`, `wadm korgan` CLI, EdDSA JWT bridge, Passkeys/MFA/OAuth2/KVKK UI).
 - File API: paths are normalised and checked per component (`//etc/x`, `/./etc/x` no longer bypass the denylist); shell start-up files are write-protected; deleting the data directory or protected files is refused.
 - First-run setup requires a one-time setup token (`WADM_SETUP_TOKEN` / `.wadm_setup_token`).
 - Login rate limit is keyed by `(username, IP)` and counts only failures; passwords must be at least 12 characters; usernames are lower-case and unique case-insensitively.
 - Cluster tunnel upgrades only after the token is validated.
+- Added `cargo-deny` (`deny.toml`) and `.cargo/audit.toml` CI security gates, and upgraded yanked lockfile crates (`pin-project-lite`, `sha2`).
 
 ### Fixed
 - Agent no longer panics under the current-thread runtime; blocking work uses `spawn_blocking`.
@@ -26,11 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Docker CLI + compose plugin in the runtime image; `DOCKER_GID` / `group_add` support.
 - `WADM_PUBLIC_URL`, `WADM_ACME_DIRECTORY_URL`, `WADM_ACME_CA_FILE` environment variables.
-- GPU monitor page (power draw), mailserver & webmail app template.
-- `docs/KAPANIS_RAPORU.md`: review closing document with verification summary and remaining gaps.
+- GPU monitor page (power draw), mailserver & webmail app template (with dynamic `{{DOMAIN}}` interpolation and validation).
+- `docs/reports/KAPANIS_RAPORU.md`: review closing document with verification summary and remaining gaps.
 
 ### Changed
-- Setup, user management, system management and server-status UI strings are now English.
+- Setup, user management (including `UserManagement` cleanup), system management and server-status UI strings are now English.
 
 ---
 

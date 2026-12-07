@@ -1,8 +1,8 @@
 # WADM (Web Administration for Linux) — Architecture Reference (Single Source of Truth)
 
-> **Version:** v0.98.0 (with embedded Korgan IAM v0.26.1)
+> **Version:** v0.99.0 (with embedded Korgan IAM v0.26.1)
 > **Workspace:** Cargo workspace (`wadm` Rust 2021 / Actix-Web 4 + `crates/korgan` Rust 2024 / Axum 0.8 + `web/` React 19 / Vite 7 SPA via `rust-embed`)
-> **Updated:** 2026-12-03
+> **Updated:** 2026-12-07
 
 ---
 
@@ -23,8 +23,8 @@ wadm/
 ├── Cargo.toml                      # Workspace manifest (members = [".", "crates/korgan"])
 ├── Dockerfile                      # Multi-stage build (Rust musl builder + Debian-slim runtime)
 ├── ARCHITECTURE.md                 # This document (Single Source of Truth)
-├── PROJECT.md                      # Korgan integration feature & milestone ledger
-├── AUDIT_REPORT.md                 # Live Docker (root) security & functional audit report
+├── docs/reports/PROJECT.md         # Korgan integration feature & milestone ledger
+├── docs/reports/AUDIT_REPORT.md    # Live Docker (root) security & functional audit report
 ├── crates/korgan/                  # Integrated Korgan IAM crate (Rust 2024, Axum 0.8)
 │   ├── migrations/                 # PostgreSQL migrations
 │   ├── migrations_sqlite/          # Embedded SQLite migrations
