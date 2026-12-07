@@ -244,7 +244,11 @@ export function StatsProvider({ children }: { children: React.ReactNode }) {
                 }
 
                 consecutiveErrorsRef.current += 1;
-                console.warn(`Telemetry SSE connection interrupted (attempt ${consecutiveErrorsRef.current}), attempting reconnect...`, err);
+                console.warn(
+                    'Telemetry SSE connection interrupted (attempt %d), attempting reconnect...',
+                    consecutiveErrorsRef.current,
+                    err
+                );
                 if (consecutiveErrorsRef.current >= 3) {
                     setServerOffline(true, 'Connection to WADM server lost (Reconnecting stream...)');
                 }

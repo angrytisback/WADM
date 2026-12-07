@@ -13,6 +13,55 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
+const SPOOFABLE_PROXY_HEADERS: &[&str] = &[
+    "x-forwarded-for",
+    "x-real-ip",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-forwarded-prefix",
+    "forwarded",
+];
+
+/// Parses comma-separated header names listed inside `Connection` headers (RFC 9110 §7.6.1).
+fn collect_connection_tokens<'a, I>(connection_values: I) -> Vec<String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut tokens = Vec::new();
+    for value in connection_values {
+        for token in value.split(',') {
+            let normalized = token.trim().to_ascii_lowercase();
+            if !normalized.is_empty() && !tokens.contains(&normalized) {
+                tokens.push(normalized);
+            }
+        }
+    }
+    tokens
+}
+
+pub(crate) fn should_strip_request_header(name_lower: &str, connection_tokens: &[String]) -> bool {
+    name_lower == "host"
+        || HOP_BY_HOP_HEADERS.contains(&name_lower)
+        || SPOOFABLE_PROXY_HEADERS.contains(&name_lower)
+        || connection_tokens.iter().any(|t| t == name_lower)
+}
+
+pub(crate) fn should_strip_response_header(name_lower: &str, connection_tokens: &[String]) -> bool {
+    HOP_BY_HOP_HEADERS.contains(&name_lower) || connection_tokens.iter().any(|t| t == name_lower)
+}
+
+pub(crate) fn http_base_to_ws(base: &str) -> Result<String, &'static str> {
+    if let Some(rest) = base.strip_prefix("https://") {
+        Ok(format!("wss://{}", rest))
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        Ok(format!("ws://{}", rest))
+    } else if base.starts_with("wss://") || base.starts_with("ws://") {
+        Ok(base.to_string())
+    } else {
+        Err("Unsupported WebSocket backend URL scheme")
+    }
+}
+
 pub fn is_websocket_request(req: &HttpRequest) -> bool {
     req.headers()
         .get("upgrade")
@@ -66,10 +115,16 @@ pub async fn proxy_http(
 
     let mut forward_req = client.request(method, &full_target);
 
-    // Copy client headers (excluding hop-by-hop)
+    let req_connection_tokens = collect_connection_tokens(
+        req.headers()
+            .get_all("connection")
+            .filter_map(|v| v.to_str().ok()),
+    );
+
+    // Copy client headers (excluding hop-by-hop, Connection-listed, host, and spoofable proxy headers)
     for (name, val) in req.headers() {
-        let name_str = name.as_str().to_lowercase();
-        if !HOP_BY_HOP_HEADERS.contains(&name_str.as_str()) && name_str != "host" {
+        let name_str = name.as_str().to_ascii_lowercase();
+        if !should_strip_request_header(&name_str, &req_connection_tokens) {
             if let Ok(v_str) = val.to_str() {
                 forward_req = forward_req.header(name.as_str(), v_str);
             }
@@ -137,9 +192,17 @@ pub async fn proxy_http(
 
     let mut response_builder = HttpResponse::build(status_code);
 
+    let resp_connection_tokens = collect_connection_tokens(
+        backend_resp
+            .headers()
+            .get_all("connection")
+            .iter()
+            .filter_map(|v| v.to_str().ok()),
+    );
+
     for (name, val) in backend_resp.headers() {
-        let name_str = name.as_str().to_lowercase();
-        if !HOP_BY_HOP_HEADERS.contains(&name_str.as_str()) {
+        let name_str = name.as_str().to_ascii_lowercase();
+        if !should_strip_response_header(&name_str, &resp_connection_tokens) {
             if let (Ok(h_name), Ok(h_val)) = (HeaderName::from_str(name.as_str()), val.to_str()) {
                 response_builder.append_header((h_name, h_val));
             }
@@ -180,9 +243,8 @@ pub async fn proxy_websocket(
         .map(|q| format!("?{}", q))
         .unwrap_or_default();
 
-    let target_ws_base = target_base_url
-        .replace("http://", "ws://")
-        .replace("https://", "wss://");
+    let target_ws_base =
+        http_base_to_ws(target_base_url).map_err(actix_web::error::ErrorBadGateway)?;
 
     let target_ws_url = format!(
         "{}{}{}",
@@ -289,4 +351,37 @@ pub async fn proxy_websocket(
     });
 
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_http_base_to_ws_rejects_non_http_schemes() {
+        assert_eq!(
+            http_base_to_ws("http://127.0.0.1:8080").unwrap(),
+            "ws://127.0.0.1:8080"
+        );
+        assert_eq!(
+            http_base_to_ws("https://127.0.0.1:8443/http://nested").unwrap(),
+            "wss://127.0.0.1:8443/http://nested"
+        );
+        assert!(http_base_to_ws("file:///etc/passwd").is_err());
+        assert!(http_base_to_ws("gopher://127.0.0.1:70").is_err());
+    }
+
+    #[test]
+    fn test_connection_tokens_and_spoofable_headers_stripped() {
+        let tokens = collect_connection_tokens(["keep-alive, X-Custom-Hop, X-Another"]);
+        assert_eq!(tokens, vec!["keep-alive", "x-custom-hop", "x-another"]);
+        assert!(should_strip_request_header("x-custom-hop", &tokens));
+        assert!(should_strip_request_header("x-forwarded-for", &tokens));
+        assert!(should_strip_request_header("x-real-ip", &tokens));
+        assert!(should_strip_request_header("forwarded", &tokens));
+        assert!(should_strip_request_header("host", &tokens));
+        assert!(!should_strip_request_header("authorization", &tokens));
+        assert!(should_strip_response_header("x-another", &tokens));
+        assert!(!should_strip_response_header("set-cookie", &tokens));
+    }
 }

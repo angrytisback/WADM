@@ -7,8 +7,8 @@ Older versions do not receive backported fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 0.96.x  | Yes       |
-| < 0.96  | No        |
+| 0.99.x  | Yes       |
+| < 0.99  | No        |
 
 ## Threat Model
 
@@ -19,6 +19,10 @@ through a scoped sudoers configuration. It integrates directly with:
 - Linux procfs and sysfs interfaces (`/proc`, `/sys`)
 - The host systemd control plane via `systemctl`
 - A PTY-backed web terminal under Developer Mode
+- The embedded Korgan IAM engine (`/api/v1/*`) and its Ed25519/AES keys stored in `$WADM_DATA_DIR`
+- The one-time first-run setup token (`WADM_SETUP_TOKEN`)
+- Reverse-proxy header isolation boundaries
+- The `/metrics` endpoint and its loopback access control
 
 Security issues in these integration surfaces are considered **critical severity**
 and will be prioritized accordingly.
@@ -66,6 +70,11 @@ The following are considered in-scope security issues:
 - Remote code execution via crafted API requests
 - Docker socket abuse through WADM's API surface
 - Cross-site scripting (XSS) in the web UI
+- Authentication or authorization flaws in the embedded Korgan IAM engine (`/api/v1/*`)
+- Compromise or leakage of Ed25519/AES keys stored in `$WADM_DATA_DIR`
+- Bypass or replay of the one-time first-run setup token (`WADM_SETUP_TOKEN`)
+- Reverse-proxy header spoofing or trust-boundary violations
+- Unauthorized access to the `/metrics` endpoint outside its loopback access control
 
 The following are considered out of scope:
 

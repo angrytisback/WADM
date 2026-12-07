@@ -21,6 +21,21 @@ pub struct WsQuery {
 /// audit record per user and reason per window, so retries cannot flood the audit log.
 const DENIAL_AUDIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Parse a `RESIZE:<cols>x<rows>` control frame, rejecting malformed or out-of-range values.
+pub(crate) fn parse_resize_command(text: &str) -> Option<(u16, u16)> {
+    let dims = text.strip_prefix("RESIZE:")?;
+    let (cols, rows) = dims.split_once('x')?;
+    let cols: u16 = cols.parse().ok()?;
+    let rows: u16 = rows.parse().ok()?;
+    if !(1..=500).contains(&cols) {
+        return None;
+    }
+    if !(1..=200).contains(&rows) {
+        return None;
+    }
+    Some((cols, rows))
+}
+
 fn should_audit_denial(user: &str, reason: &str) -> bool {
     static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> =
         std::sync::Mutex::new(None);
@@ -180,7 +195,20 @@ pub async fn ws_terminal(
         } else {
             "sh"
         };
-        let cmd = CommandBuilder::new(shell);
+        let mut cmd = CommandBuilder::new(shell);
+        cmd.env_remove("WADM_SETUP_TOKEN");
+        cmd.env_remove("DATABASE_URL");
+        cmd.env_remove("REDIS_URL");
+        cmd.env_remove("KORGAN__DATABASE__URL");
+        cmd.env_remove("KORGAN__REDIS__URL");
+        for (k, _) in std::env::vars() {
+            if k.starts_with("KORGAN__SECURITY__")
+                || k.starts_with("KORGAN__MAIL__")
+                || k.starts_with("KORGAN__OAUTH__")
+            {
+                cmd.env_remove(&k);
+            }
+        }
         let mut child = match pair.slave.spawn_command(cmd) {
             Ok(c) => c,
             Err(e) => {
@@ -207,14 +235,14 @@ pub async fn ws_terminal(
             }
         };
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
 
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
             loop {
                 match reader.read(&mut buf) {
                     Ok(n) if n > 0 => {
-                        if tx.send(buf[..n].to_vec()).is_err() {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
                             break;
                         }
                     }
@@ -255,23 +283,16 @@ pub async fn ws_terminal(
                         }
                         Ok(AggregatedMessage::Text(text)) => {
                             if text.starts_with("RESIZE:") {
-                                if let Some(dims) = text.strip_prefix("RESIZE:") {
-                                    let parts: Vec<&str> = dims.split('x').collect();
-                                    if parts.len() == 2 {
-                                         if let (Ok(cols), Ok(rows)) = (parts[0].parse(), parts[1].parse()) {
-                                             let _ = pair.master.resize(PtySize {
-                                                 rows,
-                                                 cols,
-                                                 pixel_width: 0,
-                                                 pixel_height: 0,
-                                             });
-                                         }
-                                    }
+                                if let Some((cols, rows)) = parse_resize_command(&text) {
+                                    let _ = pair.master.resize(PtySize {
+                                        rows,
+                                        cols,
+                                        pixel_width: 0,
+                                        pixel_height: 0,
+                                    });
                                 }
-                            } else {
-                                if writer.write_all(text.as_bytes()).is_err() {
-                                    break;
-                                }
+                            } else if writer.write_all(text.as_bytes()).is_err() {
+                                break;
                             }
                         }
                         Ok(AggregatedMessage::Ping(msg)) => {
@@ -291,6 +312,45 @@ pub async fn ws_terminal(
     });
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_resize_command;
+
+    #[test]
+    fn parses_valid_sizes() {
+        assert_eq!(parse_resize_command("RESIZE:80x24"), Some((80, 24)));
+        assert_eq!(parse_resize_command("RESIZE:1x1"), Some((1, 1)));
+        assert_eq!(parse_resize_command("RESIZE:500x200"), Some((500, 200)));
+    }
+
+    #[test]
+    fn rejects_zero_dimensions() {
+        assert_eq!(parse_resize_command("RESIZE:0x24"), None);
+        assert_eq!(parse_resize_command("RESIZE:80x0"), None);
+        assert_eq!(parse_resize_command("RESIZE:0x0"), None);
+    }
+
+    #[test]
+    fn rejects_out_of_range_dimensions() {
+        assert_eq!(parse_resize_command("RESIZE:501x24"), None);
+        assert_eq!(parse_resize_command("RESIZE:80x201"), None);
+        assert_eq!(parse_resize_command("RESIZE:999x999"), None);
+    }
+
+    #[test]
+    fn rejects_malformed_strings() {
+        assert_eq!(parse_resize_command(""), None);
+        assert_eq!(parse_resize_command("RESIZE:"), None);
+        assert_eq!(parse_resize_command("RESIZE:80"), None);
+        assert_eq!(parse_resize_command("RESIZE:80x"), None);
+        assert_eq!(parse_resize_command("RESIZE:x24"), None);
+        assert_eq!(parse_resize_command("RESIZE:axb"), None);
+        assert_eq!(parse_resize_command("RESIZE:80x24x10"), None);
+        assert_eq!(parse_resize_command("resize:80x24"), None);
+        assert_eq!(parse_resize_command("80x24"), None);
+    }
 }
 
 #[cfg(test)]
