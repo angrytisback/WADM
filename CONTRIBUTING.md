@@ -24,13 +24,13 @@ Start the frontend dev server (Vite, port 5173):
 cd web && npm run dev
 ```
 
-Start the backend in a separate terminal (Actix-Web, port 8080):
+Start the backend in a separate terminal (Actix-Web, port 8168):
 
 ```bash
 RUST_LOG=debug cargo run
 ```
 
-The frontend dev proxy is configured in `vite.config.ts` to forward `/api` requests to `localhost:8080`.
+The frontend dev proxy is configured in `vite.config.ts` to forward `/api` requests to `localhost:8168`.
 
 ## Quality Gates
 
@@ -47,10 +47,13 @@ cargo fmt --all -- --check
 cargo fmt --all
 
 # Run strict linter (zero warnings tolerated)
-cargo clippy --all-targets --all-features -- -D warnings
+SQLX_OFFLINE=true cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 # Run all unit tests
-cargo test --verbose
+SQLX_OFFLINE=true cargo test --workspace --verbose
+
+# Verify documentation builds without warnings
+SQLX_OFFLINE=true RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 ### Frontend

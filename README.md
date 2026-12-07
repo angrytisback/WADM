@@ -4,7 +4,7 @@
 [![Security Audit](https://github.com/angrytisback/WADM/actions/workflows/security.yml/badge.svg)](https://github.com/angrytisback/WADM/actions/workflows/security.yml)
 [![Release](https://img.shields.io/github/v/release/angrytisback/WADM?label=release)](https://github.com/angrytisback/WADM/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-stable%201.80%2B-orange)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-stable%201.94%2B-orange)](https://www.rust-lang.org/)
 [![Docker](https://img.shields.io/badge/ghcr.io-angrytisback%2Fwadm-blue)](https://github.com/angrytisback/WADM/pkgs/container/wadm)
 
 WADM is a lightweight, high-performance, single-binary Linux server administration control plane built with Actix-Web 4, Tokio, and React 19. It delivers real-time kernel telemetry, multi-distribution package management, systemd service supervision, Docker container orchestration, a zero-port-exposure application store, an out-of-process plugin host, native TLS/ACME termination, and multi-node cluster federation via reverse WebSocket tunnels.
@@ -135,8 +135,13 @@ flowchart TD
 
 ### 8. Interactive Web Terminal (Web TTY)
 - **High-Performance Console:** Terminal emulation via `@xterm/xterm` v6.x and `@xterm/addon-fit`.
-- **PTY Lifecycle Management:** Lazy pseudo-terminal allocation via `portable-pty` over WebSocket (`actix-ws`).
+- **PTY Lifecycle Management:** Lazy pseudo-terminal allocation via `portable-pty` over WebSocket (`actix-ws`) with bounded output buffering and validated resize bounds (`1..=500` x `1..=200`).
 - **Child Process Reaper:** Active process supervision terminates child shells (`SIGKILL` and process reaping) when WebSocket connections disconnect, preventing zombie processes.
+
+### 9. Embedded Korgan IAM & Identity Engine
+- **Unified Single-Binary IAM:** Mounts `crates/korgan` (Axum 0.8) in-process at `/api/v1/*` with EdDSA (Ed25519) JWTs, `__Host-access_token` cookies, Passkeys/WebAuthn, TOTP MFA, OAuth2, KVKK/GDPR self-service export/deletion, and a SHA-256 hash-chained audit ledger.
+- **Zero-Dependency Default Storage:** Runs against embedded SQLite WAL (`$WADM_DATA_DIR/korgan.db`) and in-memory stores by default, or switches fail-closed to PostgreSQL + Redis when both `DATABASE_URL` and `REDIS_URL` are configured.
+- **Admin & CLI Integration:** Managed via `/api/korgan/*` admin endpoints and `wadm korgan {status, bootstrap, audit verify, user unlock}` CLI subcommands.
 
 ---
 
@@ -207,7 +212,7 @@ Passwords must be at least 12 characters; panel usernames are stored lower-case 
 ### Building from Source
 
 #### Prerequisites
-- Rust stable toolchain (1.80 or newer)
+- Rust stable toolchain (1.94 or newer)
 - Node.js (v20 LTS or newer) and npm (v10 or newer)
 - Linux build dependencies: `build-essential` (or `base-devel`)
 
@@ -219,8 +224,8 @@ cd WADM
 # 1. Build frontend static assets (required before Rust compile)
 cd web && npm ci && npm run build && cd ..
 
-# 2. Compile release binary with embedded assets
-cargo build --release
+# 2. Compile release binary with embedded assets (SQLX_OFFLINE=true is set in .cargo/config.toml)
+cargo build --release -p wadm
 
 # 3. Launch WADM
 ./target/release/wadm
@@ -253,30 +258,42 @@ The WADM binary runs under a dedicated `wadm` system user. Host operations (serv
 
 ## API Reference
 
-All API routes (except `/api/auth/login` and `/api/auth/setup`) require a valid JWT passed in the `Authorization: Bearer <token>` header.
+All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/api/auth/setup/init`, `/api/auth/setup/confirm`, and `/api/health`) require a valid WADM HS256 JWT or bridged Korgan EdDSA JWT. For the complete endpoint catalog—including all 42 embedded Korgan `/api/v1/*` routes and `/api/korgan/*` admin endpoints—see [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
 | Method | Endpoint                          | Role Required | Description                                  |
 |--------|-----------------------------------|---------------|----------------------------------------------|
 | POST   | `/api/auth/login`                 | Public        | Authenticate credentials and TOTP code       |
 | GET    | `/api/stats`                      | Viewer        | Real-time system telemetry snapshot          |
-| GET    | `/api/processes`                  | Viewer        | Running process list                         |
+| GET    | `/api/processes`                  | Operator      | Running process list                         |
 | POST   | `/api/processes/kill`             | Operator      | Send SIGTERM or SIGKILL to a PID             |
 | GET    | `/api/services`                   | Viewer        | List systemd unit states                     |
 | POST   | `/api/services/{name}/{action}`   | Operator      | Manage service lifecycle                     |
 | GET    | `/api/docker/containers`          | Viewer        | List Docker containers and stats             |
 | POST   | `/api/docker/{id}/{action}`       | Operator      | Start, stop, restart, or remove a container  |
-| GET    | `/api/apps`                       | Viewer        | List App Store templates                     |
-| POST   | `/api/apps/install`               | Admin         | Deploy an App Store container stack          |
+| GET    | `/api/apps/templates`             | Viewer        | List App Store templates                     |
+| POST   | `/api/apps/install`               | Operator      | Deploy an App Store container stack          |
 | GET    | `/api/apps/{id}/credentials`      | Admin         | Retrieve credentials for a deployed app      |
-| POST   | `/api/apps/{id}/uninstall`        | Admin         | Uninstall an application stack and volumes   |
-| GET    | `/api/jobs/{id}/stream`           | Viewer        | Server-Sent Events stream for background job |
+| POST   | `/api/apps/{id}/uninstall`        | Operator      | Uninstall an application stack and volumes   |
+| GET    | `/api/jobs/{id}/stream`           | Operator      | Server-Sent Events stream for background job |
 | GET    | `/api/cluster/nodes`              | Viewer        | List federated cluster nodes                 |
-| POST   | `/api/cluster/nodes`              | Admin         | Register a new cluster node                  |
+| POST   | `/api/cluster/nodes/generate-token` | Admin       | Generate a cluster agent join token          |
 | WS     | `/api/cluster/tunnel`             | Node Agent    | Outbound reverse WebSocket agent tunnel      |
 | GET    | `/api/plugins`                    | Viewer        | List installed plugins and status            |
-| POST   | `/api/plugins/{id}/install`       | Admin         | Install plugin from store or URL             |
-| GET    | `/api/audit/logs`                 | Admin         | Query and export persistent audit trail      |
-| WS     | `/api/terminal`                   | Admin         | Interactive PTY WebSocket shell session      |
+| POST   | `/api/plugins/store/{id}/install` | Admin         | Install plugin from store                    |
+| GET    | `/api/audit-logs`                 | Operator      | Query persistent audit trail                 |
+| GET    | `/api/korgan/status`              | Admin         | Query embedded Korgan IAM runtime status     |
+| WS     | `/api/terminal/ws`                | Admin         | Interactive PTY WebSocket shell session      |
+
+---
+
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System overview, RBAC matrix, and security invariants
+- [docs/ARCHITECTURE_AND_INTERNALS.md](docs/ARCHITECTURE_AND_INTERNALS.md) — Deep internals, module boundaries, and storage lifecycle
+- [docs/USER_AND_INTEGRATION_GUIDE.md](docs/USER_AND_INTEGRATION_GUIDE.md) — Deployment, CLI, environment variables, and IAM/SSL guide
+- [docs/API_REFERENCE.md](docs/API_REFERENCE.md) — Complete WADM, Korgan Admin, and Korgan `/api/v1/*` endpoint reference
+- [docs/GLOSSARY.md](docs/GLOSSARY.md) — Canonical domain and security terminology
+- [docs/adr/](docs/adr/) — Architecture Decision Records (`0001`–`0004`)
 
 ---
 
