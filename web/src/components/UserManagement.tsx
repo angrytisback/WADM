@@ -521,12 +521,7 @@ export const UserManagement: React.FC = () => {
                             <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{u.username}</span>
                             {isCurrent && (
                               <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8' }}>
-                                Siz (Aktif)
-                              </span>
-                            )}
-                            {u.username === 'korgan' && (
-                              <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.2)', color: '#a78bfa' }}>
-                                Custom User
+                                You (Active)
                               </span>
                             )}
                           </div>
@@ -626,10 +621,10 @@ export const UserManagement: React.FC = () => {
                 <tr style={{ borderBottom: '1px solid var(--glass-border)', background: 'rgba(255, 255, 255, 0.02)' }}>
                   <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>User</th>
                   <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>UID / GID</th>
-                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Ev Dizini (Home)</th>
-                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Kabuk (Shell)</th>
-                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Gruplar</th>
-                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Durum</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Home Directory</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Shell</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Groups</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Status</th>
                   <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
@@ -665,11 +660,6 @@ export const UserManagement: React.FC = () => {
                             <span style={{ fontWeight: 600, color: isRoot ? '#f87171' : 'var(--text-primary)' }}>
                               {su.username}
                             </span>
-                            {su.username === 'korgan' && (
-                              <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.2)', color: '#a78bfa' }}>
-                                Target User
-                              </span>
-                            )}
                             {su.comment && (
                               <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>({su.comment})</span>
                             )}
@@ -715,11 +705,11 @@ export const UserManagement: React.FC = () => {
                         <td style={{ padding: '0.75rem 1rem' }}>
                           {su.is_locked ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#f87171', fontSize: '0.75rem' }}>
-                              <FaLock /> Kilitli
+                              <FaLock /> Locked
                             </span>
                           ) : (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#34d399', fontSize: '0.75rem' }}>
-                              <FaUnlock /> Aktif
+                              <FaUnlock /> Active
                             </span>
                           )}
                         </td>
@@ -791,7 +781,7 @@ export const UserManagement: React.FC = () => {
                   required
                   value={createUsername}
                   onChange={(e) => setCreateUsername(e.target.value)}
-                  placeholder="e.g. korgan"
+                  placeholder="e.g. alice"
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 />
               </div>
@@ -803,7 +793,7 @@ export const UserManagement: React.FC = () => {
                   value={createPassword}
                   onChange={(e) => setCreatePassword(e.target.value)}
                   minLength={12}
-                  placeholder="En az 12 karakter..."
+                  placeholder="At least 12 characters..."
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 />
               </div>
@@ -815,7 +805,7 @@ export const UserManagement: React.FC = () => {
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 >
                   <option value="viewer" style={{ background: '#1e293b' }}>Viewer (Read-only)</option>
-                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Servis, Docker, Yedek)</option>
+                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Services, Docker, Backups)</option>
                   <option value="admin" style={{ background: '#1e293b' }}>Admin (Full access, Terminal, Firewall)</option>
                 </select>
               </div>
@@ -854,7 +844,7 @@ export const UserManagement: React.FC = () => {
                   required
                   value={sysUsername}
                   onChange={(e) => setSysUsername(e.target.value)}
-                  placeholder="e.g. korgan"
+                  placeholder="e.g. alice"
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 />
               </div>
@@ -930,7 +920,7 @@ export const UserManagement: React.FC = () => {
             </div>
             <form onSubmit={handleEditSystemUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Kabuk (Shell)</label>
+                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Shell</label>
                 <select
                   value={editSysShell}
                   onChange={(e) => setEditSysShell(e.target.value)}
@@ -1035,8 +1025,8 @@ export const UserManagement: React.FC = () => {
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 >
                   <option value="viewer" style={{ background: '#1e293b' }}>Viewer (Read-only)</option>
-                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Servis, Docker, Yedek)</option>
-                  <option value="admin" style={{ background: '#1e293b' }}>Admin (Tam Yetki)</option>
+                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Services, Docker, Backups)</option>
+                  <option value="admin" style={{ background: '#1e293b' }}>Admin (Full Access)</option>
                 </select>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -1075,7 +1065,7 @@ export const UserManagement: React.FC = () => {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   minLength={12}
-                  placeholder="En az 12 karakter..."
+                  placeholder="At least 12 characters..."
                   style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
                 />
               </div>
