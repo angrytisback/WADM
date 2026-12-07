@@ -297,7 +297,7 @@ services:
     image: ghcr.io/docker-mailserver/docker-mailserver:latest
     container_name: mailserver
     hostname: mail
-    domainname: example.com
+    domainname: {{DOMAIN}}
     ports:
       - "25:25"
       - "143:143"

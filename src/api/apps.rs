@@ -96,6 +96,42 @@ fn generate_secure_password() -> String {
         .collect()
 }
 
+/// Validates and normalizes an optional domain string for safe interpolation into
+/// Docker Compose YAML templates, falling back to `"example.com"` when missing or invalid.
+fn sanitize_compose_domain(domain: Option<&str>) -> String {
+    const FALLBACK: &str = "example.com";
+    let Some(raw) = domain else {
+        return FALLBACK.to_string();
+    };
+    let trimmed = raw.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    if host.is_empty()
+        || host.len() > 253
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.starts_with('-')
+        || host.ends_with('-')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return FALLBACK.to_string();
+    }
+
+    host
+}
+
 pub fn is_valid_app_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
@@ -527,9 +563,11 @@ pub async fn install_app(
     }
 
     let secure_pwd = generate_secure_password();
+    let compose_domain = sanitize_compose_domain(body.domain.as_deref());
     let mut customized_compose = template
         .compose_template
-        .replace("{{SECURE_PASSWORD}}", &secure_pwd);
+        .replace("{{SECURE_PASSWORD}}", &secure_pwd)
+        .replace("{{DOMAIN}}", &compose_domain);
 
     if let Some(internal_port) = assigned_internal_port {
         customized_compose =
@@ -734,5 +772,36 @@ mod tests {
         assert_eq!(wg.ports.exposed_network_ports[0].port, 51820);
         assert_eq!(wg.ports.exposed_network_ports[0].protocol, "UDP");
         assert!(wg.ports.internal_web_port.is_none());
+    }
+
+    #[test]
+    fn test_sanitize_compose_domain() {
+        assert_eq!(sanitize_compose_domain(None), "example.com");
+        assert_eq!(sanitize_compose_domain(Some("   ")), "example.com");
+        assert_eq!(
+            sanitize_compose_domain(Some("Mail.My-Domain.org")),
+            "mail.my-domain.org"
+        );
+        assert_eq!(
+            sanitize_compose_domain(Some("https://mail.example.org/webmail")),
+            "mail.example.org"
+        );
+        assert_eq!(
+            sanitize_compose_domain(Some("http://sub.example.net/")),
+            "sub.example.net"
+        );
+        assert_eq!(
+            sanitize_compose_domain(Some("evil.com\n    privileged: true")),
+            "example.com"
+        );
+        assert_eq!(
+            sanitize_compose_domain(Some(".leading-dot.com")),
+            "example.com"
+        );
+        assert_eq!(sanitize_compose_domain(Some("bad..domain")), "example.com");
+        assert_eq!(
+            sanitize_compose_domain(Some(&"a".repeat(254))),
+            "example.com"
+        );
     }
 }
