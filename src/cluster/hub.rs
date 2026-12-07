@@ -105,7 +105,7 @@ impl ClusterManager {
         let (resp_tx, resp_rx) = oneshot::channel();
 
         {
-            let mut pending = pending_map.lock().unwrap();
+            let mut pending = pending_map.lock().unwrap_or_else(|e| e.into_inner());
             pending.insert(req_id.clone(), resp_tx);
         }
 
@@ -116,7 +116,7 @@ impl ClusterManager {
         };
 
         if let Err(e) = tx.send(msg).await {
-            let mut pending = pending_map.lock().unwrap();
+            let mut pending = pending_map.lock().unwrap_or_else(|e| e.into_inner());
             pending.remove(&req_id);
             return Err(format!("Failed to forward request to node tunnel: {}", e));
         }
@@ -124,12 +124,12 @@ impl ClusterManager {
         match tokio::time::timeout(timeout_duration, resp_rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => {
-                let mut pending = pending_map.lock().unwrap();
+                let mut pending = pending_map.lock().unwrap_or_else(|e| e.into_inner());
                 pending.remove(&req_id);
                 Err("Node dropped tunnel connection before responding".to_string())
             }
             Err(_) => {
-                let mut pending = pending_map.lock().unwrap();
+                let mut pending = pending_map.lock().unwrap_or_else(|e| e.into_inner());
                 pending.remove(&req_id);
                 Err(format!(
                     "Timed out waiting for response from node '{}' after {:?}",
@@ -309,7 +309,8 @@ impl ClusterManager {
                                 }
                             }
                             ClusterMessage::RpcResponse { id, result, error } => {
-                                let mut pending = pending_requests.lock().unwrap();
+                                let mut pending =
+                                    pending_requests.lock().unwrap_or_else(|e| e.into_inner());
                                 if let Some(sender) = pending.remove(&id) {
                                     if let Some(err) = error {
                                         let _ = sender.send(Err(err));

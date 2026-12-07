@@ -8,8 +8,8 @@ use tokio::sync::broadcast;
 
 use super::manager::PluginManager;
 use super::manifest::PluginManifest;
-use crate::api::jobs::{JobDatabase, JobLogEvent};
 use crate::drivers::error::AppError;
+use crate::jobs::{JobDatabase, JobLogEvent};
 
 pub fn get_target_triple() -> &'static str {
     #[cfg(target_arch = "x86_64")]
@@ -398,21 +398,39 @@ pub async fn install_plugin(
             "running",
             78,
         );
-        let _ = std::fs::remove_dir_all(&target_dir);
     }
-    std::fs::create_dir_all(&target_dir).map_err(|e| {
-        format!(
-            "Failed to create destination directory '{}': {}",
-            target_dir.display(),
-            e
-        )
-    })?;
 
-    // Safe extraction
-    if let Err(e) = safe_extract(&archive_bytes, &target_dir, plugin_id, db, tx_log, job_id) {
-        let _ = std::fs::remove_dir_all(&target_dir);
-        return Err(format!("Extraction error: {}", e));
-    }
+    // Safe extraction (offloaded to blocking thread pool)
+    let target_dir_clone = target_dir.clone();
+    let plugin_id_clone = plugin_id.to_string();
+    let job_id_clone = job_id.to_string();
+    let db_clone = db.clone();
+    let tx_log_clone = tx_log.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let _ = std::fs::remove_dir_all(&target_dir_clone);
+        std::fs::create_dir_all(&target_dir_clone).map_err(|e| {
+            format!(
+                "Failed to create destination directory '{}': {}",
+                target_dir_clone.display(),
+                e
+            )
+        })?;
+
+        if let Err(e) = safe_extract(
+            &archive_bytes,
+            &target_dir_clone,
+            &plugin_id_clone,
+            &db_clone,
+            &tx_log_clone,
+            &job_id_clone,
+        ) {
+            let _ = std::fs::remove_dir_all(&target_dir_clone);
+            return Err(format!("Extraction error: {}", e));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Extraction task panicked: {}", e))??;
 
     // Try starting the newly installed plugin
     send_job_log(
@@ -487,9 +505,13 @@ pub async fn uninstall_plugin(
 
     // Remove socket if present
     let socket_path = manager.sockets_dir.join(format!("{}.sock", plugin_id));
-    if socket_path.exists() {
-        let _ = std::fs::remove_file(&socket_path);
-    }
+    let socket_path_clone = socket_path.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        if socket_path_clone.exists() {
+            let _ = std::fs::remove_file(&socket_path_clone);
+        }
+    })
+    .await;
 
     // Remove plugin files
     let plugin_dir = manager.plugins_dir.join(plugin_id);
@@ -503,15 +525,21 @@ pub async fn uninstall_plugin(
         70,
     );
 
-    if plugin_dir.exists() {
-        std::fs::remove_dir_all(&plugin_dir).map_err(|e| {
-            format!(
-                "Failed to delete plugin files at '{}': {}",
-                plugin_dir.display(),
-                e
-            )
-        })?;
-    }
+    let plugin_dir_clone = plugin_dir.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        if plugin_dir_clone.exists() {
+            std::fs::remove_dir_all(&plugin_dir_clone).map_err(|e| {
+                format!(
+                    "Failed to delete plugin files at '{}': {}",
+                    plugin_dir_clone.display(),
+                    e
+                )
+            })?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Deletion task panicked: {}", e))??;
 
     let success_msg = format!("Plugin '{}' uninstalled cleanly from system", plugin_id);
     send_job_log(

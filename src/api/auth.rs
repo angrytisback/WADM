@@ -580,10 +580,7 @@ pub async fn confirm_setup(
         Some("Initial admin setup completed"),
     );
 
-    let expiration = Utc::now()
-        .checked_add_signed(Duration::hours(2))
-        .expect("valid timestamp")
-        .timestamp();
+    let expiration = (Utc::now() + Duration::hours(2)).timestamp();
 
     let claims = Claims {
         sub: "admin".to_string(),
@@ -753,10 +750,7 @@ pub async fn login(
             None,
         );
 
-        let expiration = Utc::now()
-            .checked_add_signed(Duration::hours(2))
-            .expect("valid timestamp")
-            .timestamp();
+        let expiration = (Utc::now() + Duration::hours(2)).timestamp();
 
         let claims = Claims {
             sub: "admin".to_string(),
@@ -793,10 +787,7 @@ pub async fn login(
                     None,
                 );
 
-                let expiration = Utc::now()
-                    .checked_add_signed(Duration::hours(2))
-                    .expect("valid timestamp")
-                    .timestamp();
+                let expiration = (Utc::now() + Duration::hours(2)).timestamp();
 
                 let claims = Claims {
                     sub: user.username.clone(),
