@@ -285,11 +285,18 @@ mod tests {
         assert!(is_safe_ufw_rule("limit 80/tcp"));
         assert!(is_safe_ufw_rule("delete 1"));
         assert!(is_safe_ufw_rule("1"));
+        assert!(is_safe_ufw_rule("allow 8000-8100/tcp"));
+        let max_valid = format!("allow {}", "a".repeat(114));
+        assert_eq!(max_valid.len(), 120);
+        assert!(is_safe_ufw_rule(&max_valid));
     }
 
     #[test]
     fn test_invalid_ufw_rules_injection() {
         assert!(!is_safe_ufw_rule(""));
+        assert!(!is_safe_ufw_rule("   "));
+        assert!(!is_safe_ufw_rule(&format!("allow {}", "a".repeat(115))));
+        assert!(!is_safe_ufw_rule(&format!("allow {}", "a".repeat(120))));
         assert!(!is_safe_ufw_rule("allow 22; rm -rf /"));
         assert!(!is_safe_ufw_rule("allow 22 && reboot"));
         assert!(!is_safe_ufw_rule("status --force"));
