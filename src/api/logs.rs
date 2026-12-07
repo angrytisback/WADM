@@ -83,7 +83,11 @@ impl LogFilter {
 
     pub fn level_for(&self, target: &str) -> log::LevelFilter {
         for (t, level) in &self.targets {
-            if target == t || target.starts_with(&format!("{t}::")) {
+            if target == t
+                || (target.len() > t.len()
+                    && target.starts_with(t.as_str())
+                    && target.as_bytes()[t.len()..].starts_with(b"::"))
+            {
                 return *level;
             }
         }
@@ -98,12 +102,12 @@ impl LogFilter {
     }
 }
 
-fn humanize_log(msg: &str) -> String {
+fn humanize_log(msg: &str) -> Option<&str> {
     // Completely ignore automatic HTTP request logs as requested
     if msg.starts_with("REQ|") {
-        return String::new();
+        return None;
     }
-    msg.to_string()
+    Some(msg)
 }
 
 impl log::Log for GlobalLogger {
@@ -115,9 +119,8 @@ impl log::Log for GlobalLogger {
         if self.enabled(record.metadata()) {
             let level = record.level().to_string();
             let raw_message = format!("{}", record.args());
-            let message = humanize_log(&raw_message);
 
-            if !message.is_empty() {
+            if let Some(message) = humanize_log(&raw_message) {
                 // Always print to console for debugging
                 println!(
                     "[{}] {} - {}",
@@ -128,7 +131,7 @@ impl log::Log for GlobalLogger {
 
                 // Only save Info and higher to the UI log store to prevent spam
                 if record.metadata().level() <= Level::Info {
-                    self.store.add_entry(level, message);
+                    self.store.add_entry(level, raw_message);
                 }
             }
         }

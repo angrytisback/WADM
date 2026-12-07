@@ -98,11 +98,23 @@ pub fn is_valid_cron_schedule(schedule: &str) -> bool {
         "@midnight",
         "@hourly",
     ];
-    let fields: Vec<&str> = schedule.split_whitespace().collect();
-    if fields.len() == 1 {
-        return MACROS.contains(&fields[0]);
-    }
-    fields.len() == 5 && fields.iter().all(|f| is_valid_cron_field(f))
+    let mut iter = schedule.split_whitespace();
+    let Some(first) = iter.next() else {
+        return false;
+    };
+    let Some(second) = iter.next() else {
+        return MACROS.contains(&first);
+    };
+    let (Some(third), Some(fourth), Some(fifth), None) =
+        (iter.next(), iter.next(), iter.next(), iter.next())
+    else {
+        return false;
+    };
+    is_valid_cron_field(first)
+        && is_valid_cron_field(second)
+        && is_valid_cron_field(third)
+        && is_valid_cron_field(fourth)
+        && is_valid_cron_field(fifth)
 }
 
 fn is_valid_cron_field(field: &str) -> bool {
@@ -112,12 +124,12 @@ fn is_valid_cron_field(field: &str) -> bool {
     ];
     !field.is_empty()
         && field
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '*' | '/' | ',' | '-' | '?'))
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'/' | b',' | b'-' | b'?'))
         && field
             .split(|c: char| !c.is_ascii_alphabetic())
             .filter(|t| !t.is_empty())
-            .all(|t| NAMES.contains(&t.to_ascii_lowercase().as_str()))
+            .all(|t| NAMES.iter().any(|n| t.eq_ignore_ascii_case(n)))
 }
 
 /// Split a crontab line into (schedule, command) if it is a job entry (not env/blank).

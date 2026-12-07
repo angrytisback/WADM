@@ -26,16 +26,14 @@ pub fn is_safe_ufw_rule(rule: &str) -> bool {
     }) {
         return false;
     }
-    let parts: Vec<&str> = r.split_whitespace().collect();
-    if parts.is_empty() {
+    let Some(first) = r.split_whitespace().next() else {
         return false;
-    }
-    let first = parts[0].to_lowercase();
-    let valid_actions = [
+    };
+    const VALID_ACTIONS: [&str; 7] = [
         "allow", "deny", "reject", "limit", "delete", "insert", "route",
     ];
-    let is_number = first.chars().all(|c| c.is_ascii_digit());
-    valid_actions.contains(&first.as_str()) || is_number
+    let is_number = !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit());
+    VALID_ACTIONS.iter().any(|a| first.eq_ignore_ascii_case(a)) || is_number
 }
 
 #[async_trait]

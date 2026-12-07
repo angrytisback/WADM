@@ -38,25 +38,19 @@ pub struct FileCreateRequest {
 }
 
 fn get_permissions_string(mode: u32) -> String {
-    let user = format!(
-        "{}{}{}",
-        if mode & 0o400 != 0 { "r" } else { "-" },
-        if mode & 0o200 != 0 { "w" } else { "-" },
-        if mode & 0o100 != 0 { "x" } else { "-" }
-    );
-    let group = format!(
-        "{}{}{}",
-        if mode & 0o040 != 0 { "r" } else { "-" },
-        if mode & 0o020 != 0 { "w" } else { "-" },
-        if mode & 0o010 != 0 { "x" } else { "-" }
-    );
-    let other = format!(
-        "{}{}{}",
-        if mode & 0o004 != 0 { "r" } else { "-" },
-        if mode & 0o002 != 0 { "w" } else { "-" },
-        if mode & 0o001 != 0 { "x" } else { "-" }
-    );
-    format!("{}{}{}", user, group, other)
+    let mut buf = [b'-'; 9];
+    let bits = [
+        0o400, 0o200, 0o100, // owner: r, w, x
+        0o040, 0o020, 0o010, // group: r, w, x
+        0o004, 0o002, 0o001, // other: r, w, x
+    ];
+    let chars = *b"rwxrwxrwx";
+    for i in 0..9 {
+        if mode & bits[i] != 0 {
+            buf[i] = chars[i];
+        }
+    }
+    std::str::from_utf8(&buf).unwrap_or("---------").to_owned()
 }
 
 const SHELL_STARTUP_FILES: &[&str] = &[

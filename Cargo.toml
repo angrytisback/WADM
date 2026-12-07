@@ -79,3 +79,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 perf = { level = "deny", priority = -1 }
 
+[[bench]]
+name = "hot_paths"
+harness = false
+
