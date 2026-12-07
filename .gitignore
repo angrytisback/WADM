@@ -80,3 +80,5 @@ __pycache__/
 .pytest_cache/
 
 AGENT_SYNC.md
+CRITICAL_BLOCKERS.md
+mutants.out*/

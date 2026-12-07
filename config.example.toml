@@ -1,0 +1,162 @@
+# ==============================================================================
+# Korgan IAM v0.26.1 — Example Configuration File (`KORGAN_CONFIG_FILE`)
+#
+# Loaded via `KORGAN_CONFIG_FILE=/path/to/korgan.toml` (overrides the embedded
+# `crates/korgan/config/default.toml`). Any setting below can also be overridden
+# via environment variables using double-underscore nesting:
+#   KORGAN__<SECTION>__<KEY>=value
+#   e.g. KORGAN__SERVER__PORT=8080, KORGAN__MAIL__SMTP__HOST=smtp.example.com
+#
+# Fail-closed database/cache rule:
+#   `DATABASE_URL` and `REDIS_URL` MUST either BOTH be supplied (external
+#   PostgreSQL + Redis mode) or BOTH be omitted (single-node embedded mode).
+#   Supplying only one of the pair aborts startup immediately.
+#
+# NEVER commit real secrets, PEM private keys, or API tokens to version control.
+# ==============================================================================
+
+[server]
+host = "0.0.0.0"
+port = 8080
+# "development" | "production" (production enforces stricter TLS & /metrics rules)
+environment = "development"
+public_base_url = "https://wadm.example.com"
+cors_allowed_origins = ["https://wadm.example.com"]
+request_body_limit_bytes = 1048576
+request_timeout_secs = 30
+max_concurrent_requests = 4096
+shutdown_grace_secs = 30
+# Dedicated listener for Prometheus /metrics (REQUIRED when environment = "production")
+# metrics_addr = "127.0.0.1:9100"
+# trusted_proxy_header = "X-Real-IP"
+trusted_proxy_cidrs = []
+
+[telemetry]
+# "pretty" | "json"
+log_format = "pretty"
+log_filter = "info,korgan=debug,tower_http=info,sqlx=warn"
+
+[database]
+# Set via DATABASE_URL / KORGAN__DATABASE__URL (required together with REDIS_URL)
+# url = "postgres://korgan:changeme@127.0.0.1:5432/korgan"
+max_connections = 20
+min_connections = 2
+acquire_timeout_secs = 5
+idle_timeout_secs = 600
+run_migrations = true
+statement_timeout_secs = 15
+
+[redis]
+# Set via REDIS_URL / KORGAN__REDIS__URL (required together with DATABASE_URL)
+# url = "redis://:changeme@127.0.0.1:6379/0"
+pool_size = 16
+connect_timeout_secs = 5
+key_prefix = "korgan"
+
+[crypto]
+# OWASP ASVS 2.4.x minimums: >= 19456 KiB, >= 2 iterations, >= 1 lane
+argon2_memory_kib = 19456
+argon2_iterations = 2
+argon2_parallelism = 1
+argon2_max_concurrency = 16
+ed25519_key_id = "korgan-key-1"
+# Set via KORGAN__CRYPTO__ED25519_PRIVATE_KEY_PEM (PKCS#8 PEM; auto-provisioned in WADM single-node mode)
+# ed25519_private_key_pem = "-----BEGIN PRIVATE KEY-----\nchangeme\n-----END PRIVATE KEY-----"
+previous_ed25519_public_keys = []
+# Set via KORGAN__CRYPTO__AES_MASTER_KEY (standard Base64 of 32 bytes; auto-provisioned in WADM single-node mode)
+# aes_master_key = "changeme-base64-32-bytes"
+
+[auth]
+issuer = "https://wadm.example.com"
+audience = "korgan"
+# "dual" | "header_only" | "cookie_only"
+token_delivery_mode = "dual"
+access_token_ttl_secs = 900
+refresh_token_ttl_secs = 2592000
+email_verification_ttl_secs = 86400
+password_reset_ttl_secs = 3600
+mfa_challenge_ttl_secs = 300
+max_failed_login_attempts = 5
+lockout_duration_secs = 900
+password_history_depth = 5
+account_deletion_grace_days = 30
+
+[mail]
+# "console" | "smtp" | "resend"
+provider = "console"
+from_address = "no-reply@example.com"
+from_name = "WADM"
+app_name = "WADM"
+# support_email = "support@example.com"
+# "en" | "tr"
+default_locale = "en"
+# template_dir = "/etc/wadm/templates"
+
+[mail.smtp]
+host = "localhost"
+port = 1025
+# "none" | "starttls" | "tls"
+tls = "none"
+# username = "changeme"
+# password = "changeme"
+
+[mail.resend]
+api_url = "https://api.resend.com"
+# api_key = "changeme"
+
+[mail.ses]
+# region = "eu-west-1"
+# access_key_id = "changeme"
+# secret_access_key = "changeme"
+
+[hibp]
+enabled = true
+api_url = "https://api.pwnedpasswords.com"
+timeout_secs = 3
+fail_open = true
+
+[workers]
+event_queue_capacity = 1024
+audit_outbox_batch_size = 200
+audit_outbox_poll_ms = 1000
+gc_interval_secs = 3600
+gc_batch_size = 500
+unverified_retention_secs = 604800
+shutdown_drain_secs = 10
+
+[rate_limit]
+enabled = true
+window_secs = 60
+global_max_requests = 600
+login_max_requests = 10
+register_max_requests = 5
+forgot_password_max_requests = 5
+mfa_max_requests = 10
+password_change_max_requests = 10
+password_reset_max_requests = 10
+trust_proxy_headers = false
+
+[oauth.google]
+enabled = false
+redirect_uri = "https://wadm.example.com/api/v1/auth/oauth/google/callback"
+# client_id = "changeme"
+# client_secret = "changeme"
+
+[oauth.github]
+enabled = false
+redirect_uri = "https://wadm.example.com/api/v1/auth/oauth/github/callback"
+# client_id = "changeme"
+# client_secret = "changeme"
+
+[oauth.apple]
+enabled = false
+redirect_uri = "https://wadm.example.com/api/v1/auth/oauth/apple/callback"
+# client_id = "com.example.web"
+# team_id = "CHANGEME01"
+# key_id = "CHANGEME02"
+# private_key_pem = "-----BEGIN PRIVATE KEY-----\nchangeme\n-----END PRIVATE KEY-----"
+
+[webauthn]
+rp_id = "wadm.example.com"
+rp_origin = "https://wadm.example.com"
+allowed_origins = ["https://wadm.example.com"]

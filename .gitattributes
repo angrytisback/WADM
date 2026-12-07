@@ -1,0 +1,39 @@
+# Normalize line endings across platforms
+* text=auto eol=lf
+
+# Force LF on shell scripts and config files
+*.sh text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+
+# Force CRLF on Windows scripts
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# GitHub Linguist language & diff settings
+*.rs diff=rust
+*.ts linguist-language=TypeScript
+*.tsx linguist-language=TSX
+fuzz/corpus/** binary linguist-generated=true
+web/dist/** binary linguist-generated=true
+Cargo.lock linguist-generated=true
+web/package-lock.json linguist-generated=true
+
+# Binary file markers
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.ttf binary
+*.pdf binary
+*.tar.gz binary
+*.gz binary
