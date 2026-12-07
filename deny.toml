@@ -15,8 +15,6 @@ feature-depth = 1
 [advisories]
 yanked = "deny"
 ignore = [
-    # Windows short names disclosure - not applicable to Linux production targets
-    { id = "RUSTSEC-2026-0443", reason = "Windows short name disclosure in actix-files; WADM is exclusively deployed on Linux" },
     # Cookie nonce repeating in forked processes - WADM is multi-threaded, never forks
     { id = "RUSTSEC-2026-0594", reason = "Private cookie nonces repeat in forked processes; WADM runs on multi-threaded Tokio runtime without process forking" },
     # SQLite 3.46.1 bundled in rusqlite 0.32
