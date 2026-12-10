@@ -68,6 +68,7 @@ async fn harness_with(cfg: MockConfig, plan_ttl: Duration) -> Harness {
             base_url_override: Some(mock.base_url()),
             retry_delays: Some(vec![]),
             plan_ttl,
+            ..DnsServiceOptions::default()
         },
     );
     let audit = Arc::new(AuditLogger::new(dir.path().join("audit.db")).unwrap());

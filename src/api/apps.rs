@@ -97,13 +97,9 @@ fn generate_secure_password() -> String {
 }
 
 /// Validates and normalizes an optional domain string for safe interpolation into
-/// Docker Compose YAML templates, falling back to `"example.com"` when missing or invalid.
-fn sanitize_compose_domain(domain: Option<&str>) -> String {
-    const FALLBACK: &str = "example.com";
-    let Some(raw) = domain else {
-        return FALLBACK.to_string();
-    };
-    let trimmed = raw.trim();
+/// Docker Compose YAML templates. `None` when missing or invalid.
+fn parse_compose_domain(domain: Option<&str>) -> Option<String> {
+    let trimmed = domain?.trim();
     let without_scheme = trimmed
         .strip_prefix("https://")
         .or_else(|| trimmed.strip_prefix("http://"))
@@ -115,7 +111,7 @@ fn sanitize_compose_domain(domain: Option<&str>) -> String {
         .trim()
         .to_ascii_lowercase();
 
-    if host.is_empty()
+    let valid = !(host.is_empty()
         || host.len() > 253
         || host.starts_with('.')
         || host.ends_with('.')
@@ -124,12 +120,20 @@ fn sanitize_compose_domain(domain: Option<&str>) -> String {
         || host.contains("..")
         || !host
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-    {
-        return FALLBACK.to_string();
-    }
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'));
+    valid.then_some(host)
+}
 
-    host
+/// Like [`parse_compose_domain`], falling back to `"example.com"` for templates
+/// where the domain is cosmetic.
+fn sanitize_compose_domain(domain: Option<&str>) -> String {
+    parse_compose_domain(domain).unwrap_or_else(|| "example.com".to_string())
+}
+
+/// The mail server's mail domain must be real: DNS records and the container's
+/// identity are derived from it, so a silent `example.com` would be wrong.
+fn require_mail_domain(domain: Option<&str>) -> Option<String> {
+    parse_compose_domain(domain).filter(|d| d.contains('.'))
 }
 
 pub fn is_valid_app_id(id: &str) -> bool {
@@ -439,6 +443,13 @@ pub async fn install_app(
         None => return HttpResponse::NotFound().json("App template not found"),
     };
 
+    if template.id == "mailserver" && require_mail_domain(body.domain.as_deref()).is_none() {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "A valid domain is required",
+            "message": "Enter the domain your mail will use, for example example.com."
+        }));
+    }
+
     // ------------------------------------------------------------------------
     // STRICT SECURITY POLICY: Non-HTTP / External Ports Consent Verification
     // ------------------------------------------------------------------------
@@ -570,7 +581,11 @@ pub async fn install_app(
     }
 
     let secure_pwd = generate_secure_password();
-    let compose_domain = sanitize_compose_domain(body.domain.as_deref());
+    let compose_domain = if template.id == "mailserver" {
+        require_mail_domain(body.domain.as_deref()).unwrap_or_else(|| "example.com".to_string())
+    } else {
+        sanitize_compose_domain(body.domain.as_deref())
+    };
     let mut customized_compose = template
         .compose_template
         .replace("{{SECURE_PASSWORD}}", &secure_pwd)
@@ -821,5 +836,27 @@ mod tests {
         assert_eq!(url.as_deref(), Some("/apps/vaultwarden/"));
         assert_eq!(mode.as_deref(), Some("path"));
         assert_eq!(port, Some(18080));
+    }
+
+    #[test]
+    fn test_require_mail_domain() {
+        assert_eq!(
+            require_mail_domain(Some("Mail.Example.com")).as_deref(),
+            Some("mail.example.com")
+        );
+        assert_eq!(
+            require_mail_domain(Some("https://example.org/webmail")).as_deref(),
+            Some("example.org")
+        );
+        for bad in [
+            None,
+            Some(""),
+            Some("localhost"),
+            Some("bad..com"),
+            Some("a b.com"),
+            Some("x.com\n  privileged: true"),
+        ] {
+            assert_eq!(require_mail_domain(bad), None, "{bad:?}");
+        }
     }
 }

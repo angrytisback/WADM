@@ -294,7 +294,7 @@ volumes:
             compose_template: r#"version: '3.8'
 services:
   mailserver:
-    image: ghcr.io/docker-mailserver/docker-mailserver:latest
+    image: ghcr.io/docker-mailserver/docker-mailserver:13.3.1
     container_name: mailserver
     hostname: mail
     domainname: {{DOMAIN}}
@@ -309,6 +309,7 @@ services:
       - maildata:/var/mail
       - mailstate:/var/mail-state
       - maillogs:/var/log/mail
+      - maildconfig:/tmp/docker-mailserver
       - /etc/localtime:/etc/localtime:ro
     environment:
       - ENABLE_SPAMASSASSIN=1
@@ -335,6 +336,7 @@ volumes:
   maildata:
   mailstate:
   maillogs:
+  maildconfig:
 "#
             .to_string(),
         },
@@ -363,5 +365,30 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn mailserver_keeps_dkim_keys_in_a_volume_and_pins_its_image() {
+        let t = get_app_templates()
+            .into_iter()
+            .find(|t| t.id == "mailserver")
+            .expect("mailserver template");
+        assert!(
+            t.compose_template
+                .contains("maildconfig:/tmp/docker-mailserver"),
+            "DKIM keys live in /tmp/docker-mailserver and must survive container re-creation"
+        );
+        assert!(
+            t.compose_template.contains("\n  maildconfig:\n"),
+            "the named volume must be declared"
+        );
+        let image = t
+            .compose_template
+            .lines()
+            .find(|l| l.contains("docker-mailserver/docker-mailserver:"))
+            .expect("mail image line");
+        assert!(
+            !image.trim().ends_with(":latest"),
+            "pin the tested version: {image}"
+        );
     }
 }

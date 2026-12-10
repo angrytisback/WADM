@@ -45,6 +45,7 @@ pub fn error_response(err: &DnsError) -> HttpResponse {
             HttpResponse::BadRequest(),
             "Check the value you entered and try again.".to_string(),
         ),
+        DnsError::NotReady { fix, .. } => (HttpResponse::Conflict(), fix.clone()),
         DnsError::Conflict(_) => (
             HttpResponse::Conflict(),
             "Wait for the running operation to finish, then try again.".to_string(),

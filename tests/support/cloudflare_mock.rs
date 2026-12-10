@@ -250,6 +250,13 @@ async fn handle(state: Arc<Mutex<State>>, req: Request<Body>) -> Response {
                 Some((_, rec)) => {
                     let mut updated = body_json;
                     updated["id"] = json!(id);
+                    // Like the real API, TXT content is stored quoted on update too.
+                    if updated["type"] == "TXT" {
+                        let c = updated["content"].as_str().unwrap_or("").to_string();
+                        if !c.starts_with('"') {
+                            updated["content"] = json!(format!("\"{c}\""));
+                        }
+                    }
                     *rec = updated.clone();
                     axum::Json(envelope(updated)).into_response()
                 }

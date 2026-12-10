@@ -88,6 +88,11 @@ pub enum DnsError {
     Invalid(String),
     /// The request is valid but clashes with the current state (e.g. already running).
     Conflict(String),
+    /// A prerequisite outside DNS is missing (e.g. the mail container is not running).
+    NotReady {
+        message: String,
+        fix: String,
+    },
 }
 
 impl std::fmt::Display for DnsError {
@@ -100,6 +105,7 @@ impl std::fmt::Display for DnsError {
             Self::Upstream(msg) => write!(f, "DNS provider error: {msg}"),
             Self::Invalid(msg) => write!(f, "Invalid DNS input: {msg}"),
             Self::Conflict(msg) => write!(f, "{msg}"),
+            Self::NotReady { message, .. } => write!(f, "{message}"),
         }
     }
 }

@@ -5,7 +5,7 @@ use super::credentials::CredentialCipher;
 use super::db::DnsDatabase;
 use super::planner::{self, PlanAction};
 use super::plans::{ItemState, PlanKind, PlanStatus, StoredItem, StoredPlan};
-use super::wizards;
+use super::wizards::{self, ContainerRuntime, DockerCli};
 use super::{in_zone, normalize_name, DesiredRecord, DnsError, DnsProvider, DnsRecord, Zone};
 use crate::audit::AuditLogger;
 use serde::Deserialize;
@@ -14,6 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+/// Container name of the App Store `mailserver` template.
+pub const MAIL_CONTAINER: &str = "mailserver";
 pub const CLOUDFLARE: &str = "cloudflare";
 
 pub struct DnsService {
@@ -21,15 +23,18 @@ pub struct DnsService {
     base_url_override: Option<String>,
     retry_delays: Option<Vec<Duration>>,
     plan_ttl: Duration,
+    runtime: Arc<dyn ContainerRuntime>,
     audit: OnceLock<Arc<AuditLogger>>,
 }
 
 /// Construction options; `Default` is what production uses.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DnsServiceOptions {
     pub base_url_override: Option<String>,
     pub retry_delays: Option<Vec<Duration>>,
     pub plan_ttl: Duration,
+    /// How container commands run; `None` uses the docker CLI.
+    pub runtime: Option<Arc<dyn ContainerRuntime>>,
 }
 
 impl Default for DnsServiceOptions {
@@ -38,6 +43,7 @@ impl Default for DnsServiceOptions {
             base_url_override: None,
             retry_delays: None,
             plan_ttl: Duration::from_secs(30 * 60),
+            runtime: None,
         }
     }
 }
@@ -62,6 +68,7 @@ impl DnsService {
             base_url_override: options.base_url_override,
             retry_delays: options.retry_delays,
             plan_ttl: options.plan_ttl,
+            runtime: options.runtime.unwrap_or_else(|| Arc::new(DockerCli)),
             audit: OnceLock::new(),
         })
     }
@@ -160,7 +167,32 @@ impl DnsService {
                 wizards::panel_records(&name, v4, v6)?
             }
             PlanKind::Mail => {
-                return Err(DnsError::Invalid("mail setup is not available yet".into()))
+                let container =
+                    wizards::inspect_mail_container(self.runtime.as_ref(), MAIL_CONTAINER).await;
+                if !container.running {
+                    return Err(DnsError::NotReady {
+                        message: "The mail server is not running".into(),
+                        fix: "Start the Mailserver app, wait a minute, then try again.".into(),
+                    });
+                }
+                if !container.has_config_volume {
+                    return Err(DnsError::NotReady {
+                        message: "The installed mail stack cannot keep its DKIM keys".into(),
+                        fix: "update_mailserver_stack".into(),
+                    });
+                }
+                let (v4, v6) = if req.ip.is_some() || req.ip6.is_some() {
+                    (req.ip, req.ip6)
+                } else {
+                    let detected = wizards::detect_public_ips();
+                    (detected.v4, detected.v6)
+                };
+                // Before generating a key (which restarts the container): fail early.
+                wizards::ensure_public_ip(v4, v6)?;
+                let dkim =
+                    wizards::read_or_create_dkim(self.runtime.as_ref(), MAIL_CONTAINER, &name)
+                        .await?;
+                wizards::mail_records(&name, v4, v6, &dkim)?
             }
         };
 
