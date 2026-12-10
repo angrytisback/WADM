@@ -5,6 +5,7 @@ pub mod cloudflare;
 pub mod credentials;
 pub mod db;
 pub mod planner;
+pub mod service;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,7 @@ impl RecordType {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesiredRecord {
+    #[serde(rename = "type")]
     pub rtype: RecordType,
     pub name: String,
     pub content: String,
@@ -55,6 +57,7 @@ pub struct DesiredRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsRecord {
     pub id: String,
+    #[serde(rename = "type")]
     pub rtype: RecordType,
     pub name: String,
     pub content: String,

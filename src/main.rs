@@ -5,7 +5,7 @@ use sysinfo::{Networks, System};
 use wadm::api::auth::load_auth_store;
 use wadm::api::monitor::AppState;
 use wadm::middleware::Auth;
-use wadm::{api, audit, auth, cluster, drivers, health_check, jobs, plugins, proxy, ssl};
+use wadm::{api, audit, auth, cluster, dns, drivers, health_check, jobs, plugins, proxy, ssl};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -121,6 +121,10 @@ async fn main() -> std::io::Result<()> {
     );
     let ssl_db_data = web::Data::new(ssl_db.clone());
 
+    let dns_service = dns::service::DnsService::open(&db_path)
+        .expect("Failed to initialize DNS credential store");
+    let dns_service_data = web::Data::new(dns_service.clone());
+
     let challenge_store = ssl::create_challenge_store();
     let challenge_store_data = web::Data::new(challenge_store.clone());
 
@@ -204,6 +208,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(cluster_db_data.clone())
             .app_data(cluster_manager_data.clone())
             .app_data(ssl_db_data.clone())
+            .app_data(dns_service_data.clone())
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
             .app_data(korgan_state_data.clone())

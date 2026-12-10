@@ -7,6 +7,7 @@ pub mod cluster;
 pub mod config;
 pub mod db;
 pub mod dependencies;
+pub mod dns;
 pub mod docker;
 pub mod files;
 pub mod firewall;
@@ -226,6 +227,14 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::resource("/users/{id}/password").route(web::post().to(users::update_user_password)),
     );
     cfg.service(web::resource("/users/{id}").route(web::delete().to(users::delete_user)));
+    cfg.service(web::resource("/dns/providers").route(web::get().to(dns::list_providers)));
+    cfg.service(
+        web::resource("/dns/providers/cloudflare")
+            .route(web::put().to(dns::connect_cloudflare))
+            .route(web::delete().to(dns::disconnect_cloudflare)),
+    );
+    cfg.service(web::resource("/dns/zones").route(web::get().to(dns::list_zones)));
+    cfg.service(web::resource("/dns/zones/{id}/records").route(web::get().to(dns::list_records)));
     cfg.service(web::resource("/ssl/config").route(web::get().to(ssl::get_ssl_config)));
     cfg.service(
         web::resource("/ssl/self-signed").route(web::post().to(ssl::generate_self_signed_cert)),
