@@ -134,6 +134,7 @@ async fn harness_with(cfg: MockConfig, plan_ttl: Duration, runtime: Arc<FakeDock
             retry_delays: Some(vec![]),
             plan_ttl,
             runtime: Some(runtime),
+            ..DnsServiceOptions::default()
         },
     );
     let audit = Arc::new(AuditLogger::new(dir.path().join("audit.db")).unwrap());

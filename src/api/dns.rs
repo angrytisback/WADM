@@ -281,3 +281,14 @@ pub async fn revert_plan(
 ) -> HttpResponse {
     enqueue_plan_op(&admin, &dns, &jobs, &audit, &id, DnsOp::Revert, Vec::new()).await
 }
+
+pub async fn verify_plan(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    id: web::Path<String>,
+) -> HttpResponse {
+    match dns.verify_plan(&admin.0.username, &id).await {
+        Ok(checks) => HttpResponse::Ok().json(json!({ "checks": checks })),
+        Err(e) => error_response(&e),
+    }
+}

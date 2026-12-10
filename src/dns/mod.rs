@@ -7,6 +7,7 @@ pub mod db;
 pub mod planner;
 pub mod plans;
 pub mod service;
+pub mod verify;
 pub mod wizards;
 
 use async_trait::async_trait;

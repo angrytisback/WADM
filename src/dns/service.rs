@@ -5,6 +5,7 @@ use super::credentials::CredentialCipher;
 use super::db::DnsDatabase;
 use super::planner::{self, PlanAction};
 use super::plans::{ItemState, PlanKind, PlanStatus, StoredItem, StoredPlan};
+use super::verify::{self, Check, DohClient, DEFAULT_DOH_BASE};
 use super::wizards::{self, ContainerRuntime, DockerCli};
 use super::{in_zone, normalize_name, DesiredRecord, DnsError, DnsProvider, DnsRecord, Zone};
 use crate::audit::AuditLogger;
@@ -24,6 +25,7 @@ pub struct DnsService {
     retry_delays: Option<Vec<Duration>>,
     plan_ttl: Duration,
     runtime: Arc<dyn ContainerRuntime>,
+    doh: DohClient,
     audit: OnceLock<Arc<AuditLogger>>,
 }
 
@@ -35,6 +37,8 @@ pub struct DnsServiceOptions {
     pub plan_ttl: Duration,
     /// How container commands run; `None` uses the docker CLI.
     pub runtime: Option<Arc<dyn ContainerRuntime>>,
+    /// DNS-over-HTTPS endpoint for the verification checklist (`WADM_DOH_BASE`).
+    pub doh_base: Option<String>,
 }
 
 impl Default for DnsServiceOptions {
@@ -44,6 +48,7 @@ impl Default for DnsServiceOptions {
             retry_delays: None,
             plan_ttl: Duration::from_secs(30 * 60),
             runtime: None,
+            doh_base: None,
         }
     }
 }
@@ -69,6 +74,7 @@ impl DnsService {
             retry_delays: options.retry_delays,
             plan_ttl: options.plan_ttl,
             runtime: options.runtime.unwrap_or_else(|| Arc::new(DockerCli)),
+            doh: DohClient::new(options.doh_base.as_deref().unwrap_or(DEFAULT_DOH_BASE)),
             audit: OnceLock::new(),
         })
     }
@@ -239,6 +245,12 @@ impl DnsService {
             .save_plan(plan)
             .map_err(|_| DnsError::Upstream("could not store the plan".into()))?;
         Ok(prior)
+    }
+
+    /// Checks that the plan's records are publicly visible (owner only).
+    pub async fn verify_plan(&self, user: &str, id: &str) -> Result<Vec<Check>, DnsError> {
+        let plan = self.get_plan(user, id)?;
+        Ok(verify::run_checks(&self.doh, &plan).await)
     }
 
     /// Validates ownership/expiry/state and marks the plan `Applying`;
@@ -550,7 +562,17 @@ impl DnsService {
         let cipher = CredentialCipher::load_or_create(data_dir)?;
         let db = DnsDatabase::new(db_path.to_path_buf(), cipher)
             .map_err(|e| format!("cannot open DNS database: {e}"))?;
-        let service = Self::new(Arc::new(db), None);
+        // Test-only override, read once at start-up like WADM_CLOUDFLARE_API_BASE.
+        let doh_base = std::env::var("WADM_DOH_BASE")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        let service = Self::with_options(
+            Arc::new(db),
+            DnsServiceOptions {
+                doh_base,
+                ..DnsServiceOptions::default()
+            },
+        );
         service.recover_interrupted_plans();
         Ok(service)
     }
