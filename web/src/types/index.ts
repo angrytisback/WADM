@@ -234,6 +234,8 @@ export interface SslConfig {
     expires_at?: number | null;
     issuer?: string | null;
     updated_at: string;
+    /** "http-01" or "dns-01": how the Let's Encrypt certificate was validated. */
+    challenge?: string;
 }
 
 export interface SslStatusResponse {

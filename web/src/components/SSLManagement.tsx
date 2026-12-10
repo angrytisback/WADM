@@ -3,6 +3,7 @@ import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { useJobs } from '../context/JobContext';
 import DnsSetupButton from './DnsSetupButton';
+import { getProviders } from '../api/dns';
 import type { SslStatusResponse, SslMode } from '../types';
 import {
     FaShieldAlt,
@@ -26,6 +27,9 @@ export default function SSLManagement() {
     // Form inputs
     const [leDomain, setLeDomain] = useState<string>('');
     const [leEmail, setLeEmail] = useState<string>('');
+    const [dnsConnected, setDnsConnected] = useState<boolean>(false);
+    const [useDns01, setUseDns01] = useState<boolean>(false);
+    const [wildcard, setWildcard] = useState<boolean>(false);
 
     const [customDomain, setCustomDomain] = useState<string>('');
     const [customCertPem, setCustomCertPem] = useState<string>('');
@@ -47,9 +51,13 @@ export default function SSLManagement() {
                 const data: SslStatusResponse = await res.json();
                 setSslData(data);
                 if (data.config.domain) {
-                    setLeDomain(data.config.domain);
-                    setCustomDomain(data.config.domain);
+                    const stored = data.config.domain;
+                    const isWildcard = stored.startsWith('*.');
+                    setLeDomain(isWildcard ? stored.slice(2) : stored);
+                    setCustomDomain(stored);
+                    setWildcard(isWildcard);
                 }
+                setUseDns01(data.config.challenge === 'dns-01');
                 if (data.config.email) {
                     setLeEmail(data.config.email);
                 }
@@ -65,6 +73,20 @@ export default function SSLManagement() {
             setLoading(false);
         }
     }, [addToast]);
+
+    useEffect(() => {
+        let alive = true;
+        getProviders()
+            .then((list) => {
+                if (alive) setDnsConnected(list.some((p) => p.provider === 'cloudflare' && p.connected));
+            })
+            .catch(() => {
+                if (alive) setDnsConnected(false);
+            });
+        return () => {
+            alive = false;
+        };
+    }, []);
 
     useEffect(() => {
         fetchSslStatus();
@@ -103,6 +125,13 @@ export default function SSLManagement() {
         }
     };
 
+    // A wildcard can only be validated through DNS.
+    const dns01Selected = dnsConnected && (wildcard || useDns01);
+    const requestDomain = (() => {
+        const typed = leDomain.trim();
+        return wildcard && !typed.startsWith('*.') ? `*.${typed}` : typed;
+    })();
+
     const handleRequestLetsEncrypt = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!isAdmin()) return;
@@ -118,8 +147,9 @@ export default function SSLManagement() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    domain: leDomain.trim(),
-                    email: leEmail.trim()
+                    domain: requestDomain,
+                    email: leEmail.trim(),
+                    ...(dns01Selected ? { challenge: 'dns-01' } : {})
                 })
             });
 
@@ -127,7 +157,7 @@ export default function SSLManagement() {
                 const data = await res.json();
                 addToast("Let's Encrypt job enqueued!", 'info');
                 if (data.job_id) {
-                    openJobModal(data.job_id, `Let's Encrypt Issue: ${leDomain.trim()}`);
+                    openJobModal(data.job_id, `Let's Encrypt Issue: ${requestDomain}`);
                 }
                 fetchSslStatus();
             } else {
@@ -404,7 +434,15 @@ export default function SSLManagement() {
                         <div style={{ background: 'rgba(56, 189, 248, 0.08)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(56, 189, 248, 0.2)', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
                             <FaInfoCircle style={{ color: 'var(--accent-color)', marginTop: '0.2rem', flexShrink: 0 }} />
                             <div style={{ fontSize: '0.85rem', lineHeight: 1.5 }}>
-                                <strong>HTTP-01 Challenge Requirements:</strong> Let&apos;s Encrypt will verify ownership by sending an HTTP request to <code>http://&lt;domain&gt;/.well-known/acme-challenge/*</code> on port 80. Ensure your domain&apos;s DNS A-record points to this server&apos;s public IP address before issuing.
+                                {dns01Selected ? (
+                                    <>
+                                        <strong>DNS validation:</strong> WADM creates a temporary TXT record in Cloudflare to prove you own the domain and removes it afterwards. Port 80 does not need to be open.
+                                    </>
+                                ) : (
+                                    <>
+                                        <strong>HTTP-01 Challenge Requirements:</strong> Let&apos;s Encrypt will verify ownership by sending an HTTP request to <code>http://&lt;domain&gt;/.well-known/acme-challenge/*</code> on port 80. Ensure your domain&apos;s DNS A-record points to this server&apos;s public IP address before issuing.
+                                    </>
+                                )}
                             </div>
                         </div>
 
@@ -439,6 +477,31 @@ export default function SSLManagement() {
                                 />
                             </div>
                         </div>
+
+                        {dnsConnected && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontWeight: 600, fontSize: '0.9rem' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={dns01Selected}
+                                        disabled={wildcard}
+                                        onChange={(e) => setUseDns01(e.target.checked)}
+                                    />
+                                    Use Cloudflare to validate (no open port 80 needed)
+                                </label>
+                                <details>
+                                    <summary style={{ cursor: 'pointer', fontSize: '0.85rem' }}>Advanced</summary>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.6rem', fontSize: '0.85rem' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={wildcard}
+                                            onChange={(e) => setWildcard(e.target.checked)}
+                                        />
+                                        Wildcard certificate (*.domain)
+                                    </label>
+                                </details>
+                            </div>
+                        )}
 
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
                             {isAdmin() && (
