@@ -74,7 +74,9 @@ impl AdminApiHarness {
         let runtime = KorganRuntime::start_with_data_dir(tempdir.path().to_path_buf())
             .await
             .expect("start KorganRuntime");
-        let bridge = KorganBridge::new(&runtime.state()).expect("build KorganBridge");
+        let bridge = KorganBridge::new(&runtime.state())
+            .expect("build KorganBridge")
+            .with_registration_open(true);
 
         let wadm_db = tempdir.path().join("wadm_test.db");
         let user_db = Arc::new(UserDatabase::new(wadm_db.clone()).expect("user db"));

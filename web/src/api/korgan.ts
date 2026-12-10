@@ -360,6 +360,13 @@ export async function wadmKorganFetch<T>(
 // Auth & Session Endpoints (/api/v1/auth/*)
 // ---------------------------------------------------------------------------
 
+/** Whether anonymous visitors may create an account (`WADM_ALLOW_REGISTRATION`). */
+export function getRegistrationStatus(): Promise<{ registration_open: boolean }> {
+    return korganFetch<{ registration_open: boolean }>('/api/v1/auth/registration-status', {
+        skipRefresh: true,
+    });
+}
+
 export function register(payload: RegisterRequest): Promise<RegisterResponse> {
     return korganFetch<RegisterResponse>('/api/v1/auth/register', {
         method: 'POST',

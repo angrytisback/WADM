@@ -8,6 +8,8 @@ use tower::ServiceExt;
 pub struct KorganBridge {
     router: axum::Router,
     body_limit_bytes: usize,
+    /// `Some` overrides the `WADM_ALLOW_REGISTRATION` environment variable.
+    registration_open: Option<bool>,
 }
 
 impl KorganBridge {
@@ -19,11 +21,27 @@ impl KorganBridge {
         Ok(Self {
             router,
             body_limit_bytes,
+            registration_open: None,
         })
     }
 
     pub const fn body_limit_bytes(&self) -> usize {
         self.body_limit_bytes
+    }
+
+    /// Overrides `WADM_ALLOW_REGISTRATION` (used by tests and embedders).
+    #[must_use]
+    pub const fn with_registration_open(mut self, open: bool) -> Self {
+        self.registration_open = Some(open);
+        self
+    }
+
+    /// Whether anonymous visitors may create accounts through `POST /api/v1/auth/register`.
+    /// Closed unless `WADM_ALLOW_REGISTRATION` is truthy: WADM is an admin panel and any
+    /// account created through Korgan is mapped to a panel role, so sign-ups are opt-in.
+    pub fn registration_open(&self) -> bool {
+        self.registration_open
+            .unwrap_or_else(|| env_flag_enabled("WADM_ALLOW_REGISTRATION"))
     }
 }
 
@@ -69,11 +87,84 @@ fn metrics_access_allowed(peer: Option<std::net::SocketAddr>, public: bool) -> b
     public || peer.is_none_or(|a| a.ip().is_loopback())
 }
 
+fn is_truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| is_truthy(&v))
+}
+
+/// Percent-decodes `input`; malformed escapes are kept verbatim.
+fn percent_decode_lossy(input: &str) -> String {
+    fn hex_val(b: u8) -> Option<u8> {
+        char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    }
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).copied().and_then(hex_val),
+                bytes.get(i + 2).copied().and_then(hex_val),
+            ) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// True when `path` addresses Korgan's password-registration handler under any
+/// spelling that could still resolve to it: repeated or trailing slashes, `.`/`..`
+/// segments, percent-encoding and letter case.
+fn is_registration_path(path: &str) -> bool {
+    let decoded = percent_decode_lossy(path);
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in decoded.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    segments.len() == 4
+        && ["api", "v1", "auth", "register"]
+            .iter()
+            .zip(&segments)
+            .all(|(want, got)| want.eq_ignore_ascii_case(got))
+}
+
 pub async fn forward_to_korgan(
     req: actix_web::HttpRequest,
     mut payload: actix_web::web::Payload,
     bridge: actix_web::web::Data<KorganBridge>,
 ) -> actix_web::HttpResponse {
+    if req.method() == actix_web::http::Method::GET
+        && req.path().trim_end_matches('/') == "/api/v1/auth/registration-status"
+    {
+        return HttpResponse::Ok()
+            .insert_header(("Cache-Control", "no-store"))
+            .json(serde_json::json!({ "registration_open": bridge.registration_open() }));
+    }
+    if req.method() == actix_web::http::Method::POST
+        && is_registration_path(req.path())
+        && !bridge.registration_open()
+    {
+        return registration_closed_response(&req);
+    }
     if req.path() == "/metrics" {
         let public = std::env::var("WADM_METRICS_PUBLIC")
             .map(|v| v == "1" || v == "true")
@@ -221,6 +312,30 @@ pub async fn forward_to_korgan(
     }
 }
 
+/// RFC 9457 body matching what Korgan itself returns (`code`, `instance`, `timestamp`),
+/// so clients parse a closed registration like any other authorization failure.
+fn registration_closed_response(req: &actix_web::HttpRequest) -> actix_web::HttpResponse {
+    let request_id = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| uuid::Uuid::parse_str(v.trim()).ok())
+        .unwrap_or_else(uuid::Uuid::new_v4);
+    let body = serde_json::json!({
+        "type": "about:blank",
+        "title": "Forbidden",
+        "status": StatusCode::FORBIDDEN.as_u16(),
+        "detail": "Self-registration is disabled on this server. Ask an administrator to create your account.",
+        "instance": format!("urn:uuid:{request_id}"),
+        "code": "AUTH_FORBIDDEN",
+        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    });
+    HttpResponse::build(StatusCode::FORBIDDEN)
+        .content_type("application/problem+json")
+        .insert_header(("Cache-Control", "no-store"))
+        .json(body)
+}
+
 fn problem_response(
     status: actix_web::http::StatusCode,
     title: &str,
@@ -252,5 +367,72 @@ mod metrics_guard_tests {
         assert!(metrics_access_allowed(Some(v6), false));
         assert!(!metrics_access_allowed(Some(remote), false));
         assert!(metrics_access_allowed(Some(remote), true));
+    }
+}
+
+#[cfg(test)]
+mod registration_gate_tests {
+    use super::{env_flag_enabled, is_registration_path, is_truthy, percent_decode_lossy};
+
+    #[test]
+    fn truthy_values_are_recognised_and_everything_else_is_closed() {
+        for v in ["1", "true", "TRUE", " yes ", "On"] {
+            assert!(is_truthy(v), "{v:?}");
+        }
+        for v in ["", "0", "false", "no", "off", "enabled", "2"] {
+            assert!(!is_truthy(v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn env_flag_is_closed_when_unset_and_follows_the_variable() {
+        // Unique names: tests run in parallel and share the process environment.
+        let name = "WADM_TEST_FLAG_REGISTRATION_GATE";
+        assert!(!env_flag_enabled(name));
+        std::env::set_var(name, "1");
+        assert!(env_flag_enabled(name));
+        std::env::set_var(name, "0");
+        assert!(!env_flag_enabled(name));
+        std::env::remove_var(name);
+        assert!(!env_flag_enabled(name));
+    }
+
+    #[test]
+    fn registration_path_matches_every_equivalent_spelling() {
+        for p in [
+            "/api/v1/auth/register",
+            "/api/v1/auth/register/",
+            "/api/v1//auth/register",
+            "/api/v1/auth/./register",
+            "/api/v1/auth/x/../register",
+            "/api/v1/auth/%72egister",
+            "/api/v1/auth/%52EGISTER",
+            "/API/V1/AUTH/REGISTER",
+            "/api%2Fv1/auth/register",
+        ] {
+            assert!(is_registration_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn other_paths_are_not_treated_as_registration() {
+        for p in [
+            "/api/v1/auth/login",
+            "/api/v1/auth/register-extra",
+            "/api/v1/auth/register/confirm",
+            "/api/v1/users/register",
+            "/api/v1/auth",
+            "/",
+        ] {
+            assert!(!is_registration_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn percent_decoding_keeps_malformed_escapes_and_never_panics() {
+        assert_eq!(percent_decode_lossy("a%2Fb"), "a/b");
+        assert_eq!(percent_decode_lossy("100%"), "100%");
+        assert_eq!(percent_decode_lossy("%zz%4"), "%zz%4");
+        assert_eq!(percent_decode_lossy("é%41"), "éA");
     }
 }

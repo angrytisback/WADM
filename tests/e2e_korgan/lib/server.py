@@ -98,6 +98,8 @@ def default_functional_env(
             "WADM_DATA_DIR": str(data_dir),
             "WADM_SETUP_TOKEN": E2E_SETUP_TOKEN,
             "WADM_PORT": str(port),
+            # Self-registration is closed by default; the suite registers users over the API.
+            "WADM_ALLOW_REGISTRATION": "1",
             "WADM_ALLOWED_ORIGINS": f"{base_url},{localhost_url}",
             "RUST_LOG": os.environ.get("RUST_LOG", "info,korgan=info,wadm=info"),
             "KORGAN__SERVER__ENVIRONMENT": "development",

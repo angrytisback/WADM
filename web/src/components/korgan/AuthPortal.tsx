@@ -1,4 +1,4 @@
-import { useState, useId } from 'react';
+import { useEffect, useState, useId } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { FaEye, FaEyeSlash, FaFingerprint, FaGithub, FaGoogle, FaApple } from 'react-icons/fa';
 import { useKorganAuth } from '../../context/KorganAuthContext';
@@ -24,6 +24,23 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
         mfaPending,
         clearMfaPending,
     } = useKorganAuth();
+
+    // Self-registration is opt-in on the server; until it confirms it is open, hide the tab.
+    const [registrationOpen, setRegistrationOpen] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        korganApi
+            .getRegistrationStatus()
+            .then((status) => {
+                if (!cancelled) setRegistrationOpen(status.registration_open === true);
+            })
+            .catch(() => {
+                if (!cancelled) setRegistrationOpen(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const [activeTab, setActiveTab] = useState<PortalTab>('korgan_login');
     const [subview, setSubview] = useState<KorganSubview>('login');
@@ -203,14 +220,16 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
                     >
                         IAM Account
                     </button>
-                    <button
-                        type="button"
-                        aria-pressed={activeTab === 'korgan_register'}
-                        className={`auth-tab ${activeTab === 'korgan_register' ? 'active' : ''}`}
-                        onClick={() => switchTab('korgan_register')}
-                    >
-                        Create Account
-                    </button>
+                    {registrationOpen && (
+                        <button
+                            type="button"
+                            aria-pressed={activeTab === 'korgan_register'}
+                            className={`auth-tab ${activeTab === 'korgan_register' ? 'active' : ''}`}
+                            onClick={() => switchTab('korgan_register')}
+                        >
+                            Create Account
+                        </button>
+                    )}
                     <button
                         type="button"
                         aria-pressed={activeTab === 'wadm_admin'}
@@ -582,7 +601,7 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
                     </div>
                 )}
 
-                {activeTab === 'korgan_register' && (
+                {activeTab === 'korgan_register' && registrationOpen && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
                         <h2 style={{ textAlign: 'center', fontSize: '1.5rem' }}>Create Korgan Account</h2>
 

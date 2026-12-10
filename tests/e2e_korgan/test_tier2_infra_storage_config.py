@@ -255,6 +255,28 @@ def test_t2_f3_04_unprefixed_cookie_ignored_401(server: WadmServer) -> None:
 
 
 @pytest.mark.lifecycle
+def test_t2_f3_06_self_registration_can_be_closed(server: WadmServer) -> None:
+    if server.external:
+        pytest.skip("Registration gate override requires self-managed mode")
+
+    payload = {"email": unique_email("closed"), "password": "ClosedReg!2026", "username": "closedreg"}
+    with server.swap_isolated(port=DEFAULT_PORT, extra_env={"WADM_ALLOW_REGISTRATION": "0"}) as closed:
+        status = httpx.get(f"{closed.base_url}/api/v1/auth/registration-status", timeout=5.0)
+        assert status.status_code == 200
+        assert status.json() == {"registration_open": False}
+
+        r = httpx.post(f"{closed.base_url}/api/v1/auth/register", json=payload, timeout=5.0)
+        assert_problem_details(r, expected_status=403, expected_code="AUTH_FORBIDDEN")
+        assert "disabled" in r.json()["detail"]
+
+    with server.swap_isolated(port=DEFAULT_PORT) as opened:
+        status = httpx.get(f"{opened.base_url}/api/v1/auth/registration-status", timeout=5.0)
+        assert status.json() == {"registration_open": True}
+        r = httpx.post(f"{opened.base_url}/api/v1/auth/register", json=payload, timeout=5.0)
+        assert r.status_code == 201, r.text
+
+
+@pytest.mark.lifecycle
 def test_t2_f3_05_token_delivery_mode_header_only_and_cookie_only(server: WadmServer) -> None:
     if server.external:
         pytest.skip("Delivery mode config override requires self-managed mode")

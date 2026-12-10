@@ -73,7 +73,11 @@ impl BridgeHarness {
         let runtime = KorganRuntime::start_with_data_dir(tempdir.path().to_path_buf())
             .await
             .expect("start KorganRuntime");
-        let bridge = KorganBridge::new(&runtime.state()).expect("build KorganBridge");
+        // The contract tests below exercise public registration, which is closed by
+        // default; the closed-by-default behavior has its own test.
+        let bridge = KorganBridge::new(&runtime.state())
+            .expect("build KorganBridge")
+            .with_registration_open(true);
 
         let wadm_db = tempdir.path().join("wadm_test.db");
         let user_db = Arc::new(UserDatabase::new(wadm_db.clone()).expect("user db"));
@@ -659,6 +663,164 @@ async fn auth_middleware_traversal_guard_and_korgan_eddsa_jwt_bridge() {
     )
     .await;
     assert_eq!(wadm_health.status(), StatusCode::OK);
+
+    harness.shutdown().await;
+}
+
+#[actix_web::test]
+async fn self_registration_is_closed_unless_explicitly_enabled() {
+    let mut harness = BridgeHarness::start().await;
+    harness.bridge = harness.bridge.clone().with_registration_open(false);
+    let app = init_test_app!(harness);
+
+    let status = test::call_service(
+        &app,
+        TestRequest::get()
+            .uri("/api/v1/auth/registration-status")
+            .peer_addr(peer_addr())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(status.status(), StatusCode::OK);
+    let body: Value = test::read_body_json(status).await;
+    assert_eq!(body["registration_open"], false);
+
+    // The password-registration endpoint is refused, including path spellings that
+    // would still reach the same Korgan handler.
+    for uri in [
+        "/api/v1/auth/register",
+        "/api/v1/auth/register/",
+        "/api/v1//auth/register",
+        "/api/v1/auth/./register",
+        "/api/v1/auth/%72egister",
+    ] {
+        let denied = test::call_service(
+            &app,
+            TestRequest::post()
+                .uri(uri)
+                .peer_addr(peer_addr())
+                .insert_header(("Origin", "http://localhost:5173"))
+                .set_json(json!({
+                    "email": "newcomer@example.com",
+                    "password": "StrongPassword123!",
+                    "username": "newcomer"
+                }))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN, "POST {uri}");
+        assert_eq!(
+            denied
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/problem+json")
+        );
+        let body: Value = test::read_body_json(denied).await;
+        assert!(
+            body["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("disabled")),
+            "unexpected body for {uri}: {body}"
+        );
+        // Same RFC 9457 shape Korgan itself emits, so clients parse it uniformly.
+        assert_eq!(body["code"], "AUTH_FORBIDDEN", "{uri}");
+        assert_eq!(body["status"], 403, "{uri}");
+        assert!(
+            body["instance"]
+                .as_str()
+                .is_some_and(|i| i.starts_with("urn:uuid:")),
+            "{uri}: {body}"
+        );
+        assert!(body["timestamp"].is_string(), "{uri}: {body}");
+    }
+
+    // The caller's request id is echoed in `instance`.
+    let req_id = uuid::Uuid::new_v4().to_string();
+    let denied = test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/api/v1/auth/register")
+            .peer_addr(peer_addr())
+            .insert_header(("Origin", "http://localhost:5173"))
+            .insert_header(("X-Request-Id", req_id.as_str()))
+            .set_json(json!({ "email": "echo@example.com", "password": "StrongPassword123!" }))
+            .to_request(),
+    )
+    .await;
+    let body: Value = test::read_body_json(denied).await;
+    assert_eq!(body["instance"], format!("urn:uuid:{req_id}"));
+
+    // Nothing was created: the refused applicant cannot sign in.
+    let login = test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr(peer_addr())
+            .insert_header(("Origin", "http://localhost:5173"))
+            .set_json(json!({ "email": "newcomer@example.com", "password": "StrongPassword123!" }))
+            .to_request(),
+    )
+    .await;
+    assert!(
+        !login.status().is_success(),
+        "refused applicant must not exist"
+    );
+
+    // Accounts created by an administrator (here: bootstrap) still sign in normally.
+    harness
+        .runtime
+        .state()
+        .bootstrap_use_case
+        .execute("existing@example.com", "StrongPassword123!")
+        .await
+        .expect("create active user via bootstrap");
+    let login = test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr(peer_addr())
+            .insert_header(("Origin", "http://localhost:5173"))
+            .set_json(json!({ "email": "existing@example.com", "password": "StrongPassword123!" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::OK);
+
+    harness.shutdown().await;
+}
+
+#[actix_web::test]
+async fn self_registration_works_and_is_reported_when_enabled() {
+    let harness = BridgeHarness::start().await;
+    let app = init_test_app!(harness);
+
+    let status = test::call_service(
+        &app,
+        TestRequest::get()
+            .uri("/api/v1/auth/registration-status")
+            .peer_addr(peer_addr())
+            .to_request(),
+    )
+    .await;
+    let body: Value = test::read_body_json(status).await;
+    assert_eq!(body["registration_open"], true);
+
+    let created = test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/api/v1/auth/register")
+            .peer_addr(peer_addr())
+            .insert_header(("Origin", "http://localhost:5173"))
+            .set_json(json!({
+                "email": "welcome@example.com",
+                "password": "StrongPassword123!",
+                "username": "welcome"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
 
     harness.shutdown().await;
 }
