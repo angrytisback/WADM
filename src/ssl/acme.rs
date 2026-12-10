@@ -8,7 +8,10 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 
-use super::{get_cert_paths, get_certs_dir, AcmeChallengeStore};
+use super::{dns01, get_cert_paths, get_certs_dir, AcmeChallengeKind, AcmeChallengeStore};
+use crate::dns::DnsProvider;
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
 pub struct AcmeIssueResult {
     pub cert_path: PathBuf,
@@ -42,9 +45,40 @@ fn acme_account_builder() -> Result<instant_acme::AccountBuilder, instant_acme::
     }
 }
 
+/// What DNS-01 needs: the provider and the zone the identifier lives in.
+pub struct Dns01Context {
+    pub provider: Arc<dyn DnsProvider>,
+    pub zone_id: String,
+    pub zone_name: String,
+    /// Extra wait after the record is visible at the provider, for resolvers to catch up.
+    pub grace: StdDuration,
+}
+
+/// Waits until the provider lists a TXT record with `content` under `name`.
+async fn wait_until_visible(ctx: &Dns01Context, name: &str, content: &str) -> Result<(), String> {
+    for _ in 0..30 {
+        let records = ctx
+            .provider
+            .list_records(&ctx.zone_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if records
+            .iter()
+            .any(|r| r.name == name && r.content.trim_matches('"') == content)
+        {
+            tokio::time::sleep(ctx.grace).await;
+            return Ok(());
+        }
+        tokio::time::sleep(StdDuration::from_secs(2)).await;
+    }
+    Err("The DNS validation record did not appear at the DNS provider in time".to_string())
+}
+
 pub async fn issue_letsencrypt_certificate<F>(
     domain: &str,
     email: &str,
+    challenge: AcmeChallengeKind,
+    dns: Option<Dns01Context>,
     challenge_store: &AcmeChallengeStore,
     progress_cb: F,
 ) -> Result<AcmeIssueResult, String>
@@ -59,6 +93,14 @@ where
     let email = email.trim();
     if email.is_empty() {
         return Err("Email address cannot be empty".to_string());
+    }
+
+    let is_wildcard = domain.starts_with("*.");
+    if is_wildcard && challenge != AcmeChallengeKind::Dns01 {
+        return Err("Wildcard certificates require the DNS-01 challenge".to_string());
+    }
+    if challenge == AcmeChallengeKind::Dns01 && dns.is_none() {
+        return Err("DNS-01 needs a connected DNS provider".to_string());
     }
 
     progress_cb(10, "Connecting to Let's Encrypt directory...");
@@ -135,50 +177,116 @@ where
         .await
         .map_err(|e| format!("Failed to create ACME order: {}", e))?;
 
-    progress_cb(50, "Setting up HTTP-01 challenge authorizations...");
-    let mut tokens_to_clean = Vec::new();
+    match challenge {
+        AcmeChallengeKind::Http01 => {
+            progress_cb(50, "Setting up HTTP-01 challenge authorizations...");
+            let mut tokens_to_clean = Vec::new();
 
-    {
-        let mut authorizations = order.authorizations();
-        while let Some(auth_res) = authorizations.next().await {
-            let mut auth = auth_res.map_err(|e| format!("Failed to fetch authorization: {}", e))?;
+            {
+                let mut authorizations = order.authorizations();
+                while let Some(auth_res) = authorizations.next().await {
+                    let mut auth =
+                        auth_res.map_err(|e| format!("Failed to fetch authorization: {}", e))?;
 
-            if let Some(mut chal) = auth.challenge(ChallengeType::Http01) {
-                let token = chal.token.clone();
-                let key_auth = chal.key_authorization().as_str().to_string();
+                    if let Some(mut chal) = auth.challenge(ChallengeType::Http01) {
+                        let token = chal.token.clone();
+                        let key_auth = chal.key_authorization().as_str().to_string();
 
-                tokens_to_clean.push(token.clone());
-                challenge_store
-                    .write()
-                    .await
-                    .insert(token.clone(), key_auth);
+                        tokens_to_clean.push(token.clone());
+                        challenge_store
+                            .write()
+                            .await
+                            .insert(token.clone(), key_auth);
 
-                progress_cb(
-                    60,
-                    &format!(
-                        "HTTP-01 challenge active on /.well-known/acme-challenge/{}",
-                        token
-                    ),
-                );
+                        progress_cb(
+                            60,
+                            &format!(
+                                "HTTP-01 challenge active on /.well-known/acme-challenge/{}",
+                                token
+                            ),
+                        );
 
-                chal.set_ready()
-                    .await
-                    .map_err(|e| format!("Failed to signal challenge readiness: {}", e))?;
+                        chal.set_ready()
+                            .await
+                            .map_err(|e| format!("Failed to signal challenge readiness: {}", e))?;
+                    }
+                }
             }
+
+            progress_cb(70, "Awaiting challenge verification by Let's Encrypt...");
+            let validation = order
+                .poll_ready(&RetryPolicy::default())
+                .await
+                .map_err(|e| format!("ACME challenge validation failed: {}", e));
+
+            // Cleanup challenge store, whatever the outcome
+            {
+                let mut store = challenge_store.write().await;
+                for t in &tokens_to_clean {
+                    store.remove(t);
+                }
+            }
+            validation?;
         }
-    }
+        AcmeChallengeKind::Dns01 => {
+            let ctx = dns.ok_or("DNS-01 needs a connected DNS provider")?;
+            progress_cb(50, "Setting up DNS-01 challenge records...");
+            let order_ref = &mut order;
+            let progress = &progress_cb;
+            let ctx_ref = &ctx;
+            // The records are removed again whether validation succeeds or not.
+            dns01::run_with_cleanup(ctx.provider.as_ref(), &ctx.zone_id, |ids| async move {
+                {
+                    let mut authorizations = order_ref.authorizations();
+                    while let Some(auth_res) = authorizations.next().await {
+                        let mut auth = auth_res
+                            .map_err(|e| format!("Failed to fetch authorization: {}", e))?;
+                        let Some(mut chal) = auth.challenge(ChallengeType::Dns01) else {
+                            return Err(
+                                "Let's Encrypt did not offer the DNS-01 challenge".to_string()
+                            );
+                        };
+                        let identifier = chal.identifier().to_string();
+                        let digest = chal.key_authorization().dns_value();
+                        let record_id = dns01::present(
+                            ctx_ref.provider.as_ref(),
+                            &ctx_ref.zone_id,
+                            &ctx_ref.zone_name,
+                            &identifier,
+                            &digest,
+                        )
+                        .await
+                        .map_err(|e| format!("Could not create the DNS validation record: {e}"))?;
+                        ids.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push(record_id);
 
-    progress_cb(70, "Awaiting challenge verification by Let's Encrypt...");
-    let _order_status = order
-        .poll_ready(&RetryPolicy::default())
-        .await
-        .map_err(|e| format!("ACME challenge validation failed: {}", e))?;
-
-    // Cleanup challenge store
-    {
-        let mut store = challenge_store.write().await;
-        for t in &tokens_to_clean {
-            store.remove(t);
+                        progress(
+                            60,
+                            &format!(
+                                "DNS-01 record published at {}",
+                                dns01::challenge_record_name(&identifier)
+                            ),
+                        );
+                        wait_until_visible(
+                            ctx_ref,
+                            &dns01::challenge_record_name(&identifier),
+                            &digest,
+                        )
+                        .await?;
+                        chal.set_ready()
+                            .await
+                            .map_err(|e| format!("Failed to signal challenge readiness: {}", e))?;
+                    }
+                }
+                progress(70, "Awaiting challenge verification by Let's Encrypt...");
+                order_ref
+                    .poll_ready(&RetryPolicy::default())
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("ACME challenge validation failed: {}", e))
+            })
+            .await?;
         }
     }
 

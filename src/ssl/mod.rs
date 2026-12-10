@@ -1,5 +1,6 @@
 pub mod acme;
 pub mod db;
+pub mod dns01;
 pub mod generator;
 pub mod renewal;
 pub mod tls;
@@ -7,10 +8,42 @@ pub mod tls;
 #[allow(unused_imports)]
 pub use db::{CertMetaUpdate, SslConfig, SslDatabase};
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+
+/// How Let's Encrypt validates domain ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AcmeChallengeKind {
+    #[serde(rename = "http-01")]
+    Http01,
+    #[serde(rename = "dns-01")]
+    Dns01,
+}
+
+impl AcmeChallengeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http01 => "http-01",
+            Self::Dns01 => "dns-01",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "http-01" => Some(Self::Http01),
+            "dns-01" => Some(Self::Dns01),
+            _ => None,
+        }
+    }
+
+    /// Reads a stored value; anything unknown behaves like the original HTTP-01 flow.
+    pub fn from_stored(value: &str) -> Self {
+        Self::parse(value).unwrap_or(Self::Http01)
+    }
+}
 
 pub type AcmeChallengeStore = Arc<RwLock<HashMap<String, String>>>;
 

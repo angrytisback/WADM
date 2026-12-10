@@ -19,6 +19,13 @@ pub struct SslConfig {
     pub expires_at: Option<i64>,
     pub issuer: Option<String>,
     pub updated_at: String,
+    /// "http-01" or "dns-01"; renewal repeats whatever issued the certificate.
+    #[serde(default = "default_challenge")]
+    pub challenge: String,
+}
+
+fn default_challenge() -> String {
+    "http-01".to_string()
 }
 
 impl Default for SslConfig {
@@ -37,6 +44,7 @@ impl Default for SslConfig {
             expires_at: None,
             issuer: None,
             updated_at: Utc::now().to_rfc3339(),
+            challenge: default_challenge(),
         }
     }
 }
@@ -76,14 +84,30 @@ impl SslDatabase {
                  http_port INTEGER NOT NULL DEFAULT 80,
                  expires_at INTEGER,
                  issuer TEXT,
-                 updated_at TEXT NOT NULL
+                 updated_at TEXT NOT NULL,
+                 challenge TEXT NOT NULL DEFAULT 'http-01'
              );
              INSERT OR IGNORE INTO ssl_config (id, enabled, mode, auto_renew, force_https, https_port, http_port, updated_at)
              VALUES (1, 0, 'self_signed', 1, 0, 8168, 80, datetime('now'));",
         )?;
+        Self::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Databases created before DNS-01 support lack the `challenge` column.
+    fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+        let has_challenge: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('ssl_config') WHERE name = 'challenge'")?
+            .exists([])?;
+        if !has_challenge {
+            conn.execute(
+                "ALTER TABLE ssl_config ADD COLUMN challenge TEXT NOT NULL DEFAULT 'http-01'",
+                [],
+            )?;
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -104,7 +128,8 @@ impl SslDatabase {
                  http_port INTEGER NOT NULL DEFAULT 80,
                  expires_at INTEGER,
                  issuer TEXT,
-                 updated_at TEXT NOT NULL
+                 updated_at TEXT NOT NULL,
+                 challenge TEXT NOT NULL DEFAULT 'http-01'
              );
              INSERT OR IGNORE INTO ssl_config (id, enabled, mode, auto_renew, force_https, https_port, http_port, updated_at)
              VALUES (1, 0, 'self_signed', 1, 0, 8168, 80, datetime('now'));",
@@ -118,7 +143,7 @@ impl SslDatabase {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT enabled, mode, domain, email, cert_path, key_path, auto_renew, force_https,
-                    https_port, http_port, expires_at, issuer, updated_at
+                    https_port, http_port, expires_at, issuer, updated_at, challenge
              FROM ssl_config WHERE id = 1",
         )?;
 
@@ -144,6 +169,7 @@ impl SslDatabase {
                 expires_at: row.get(10)?,
                 issuer: row.get(11)?,
                 updated_at: row.get(12)?,
+                challenge: row.get(13)?,
             })
         } else {
             Ok(SslConfig::default())
@@ -174,6 +200,20 @@ impl SslDatabase {
                 update.expires_at,
                 now
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers which challenge issued the current certificate, for renewal.
+    pub fn set_challenge(
+        &self,
+        kind: crate::ssl::AcmeChallengeKind,
+    ) -> Result<(), rusqlite::Error> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE ssl_config SET challenge = ?1, updated_at = ?2 WHERE id = 1",
+            params![kind.as_str(), now],
         )?;
         Ok(())
     }

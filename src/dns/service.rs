@@ -147,13 +147,14 @@ impl DnsService {
         }
     }
 
-    /// Computes (without writing anything) what the wizard would change.
-    pub async fn create_plan(&self, user: &str, req: &PlanRequest) -> Result<StoredPlan, DnsError> {
+    /// The connected provider and the zone that contains `name` (a leading `*.` is
+    /// ignored), preferring the most specific zone.
+    pub async fn zone_for(&self, name: &str) -> Result<(Arc<dyn DnsProvider>, Zone), DnsError> {
         let provider = self.provider().await?;
-        let name = normalize_name(&req.domain)?;
+        let name = normalize_name(name.trim_start_matches("*."))?;
         let zones = provider.list_zones().await?;
         let zone = zones
-            .iter()
+            .into_iter()
             .filter(|z| in_zone(&name, &z.name))
             .max_by_key(|z| z.name.len())
             .ok_or_else(|| {
@@ -161,6 +162,14 @@ impl DnsService {
                     "none of the connected Cloudflare domains covers '{name}'"
                 ))
             })?;
+        Ok((provider, zone))
+    }
+
+    /// Computes (without writing anything) what the wizard would change.
+    pub async fn create_plan(&self, user: &str, req: &PlanRequest) -> Result<StoredPlan, DnsError> {
+        let name = normalize_name(&req.domain)?;
+        let (provider, zone) = self.zone_for(&name).await?;
+        let zone = &zone;
 
         let desired = match req.kind {
             PlanKind::Panel => {

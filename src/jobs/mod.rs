@@ -91,6 +91,9 @@ pub enum JobTaskPayload {
     AcmeIssueCertificate {
         domain: String,
         email: String,
+        challenge: crate::ssl::AcmeChallengeKind,
+        /// Needed for DNS-01 only.
+        dns: Option<Arc<crate::dns::service::DnsService>>,
     },
     PluginInstall {
         plugin_id: String,
@@ -449,11 +452,17 @@ impl JobManager {
                         )
                         .await
                     }
-                    JobTaskPayload::AcmeIssueCertificate { domain, email } => {
+                    JobTaskPayload::AcmeIssueCertificate {
+                        domain,
+                        email,
+                        challenge,
+                        dns,
+                    } => {
                         if let (Some(cs), Some(s_db)) = (challenge_store.as_ref(), ssl_db.as_ref())
                         {
                             Self::execute_acme_issue(
-                                &job_id, &domain, &email, cs, s_db, &db_clone, &tx_log,
+                                &job_id, &domain, &email, challenge, dns, cs, s_db, &db_clone,
+                                &tx_log,
                             )
                             .await
                         } else {
@@ -917,10 +926,13 @@ impl JobManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_acme_issue(
         job_id: &str,
         domain: &str,
         email: &str,
+        challenge: crate::ssl::AcmeChallengeKind,
+        dns: Option<Arc<crate::dns::service::DnsService>>,
         challenge_store: &crate::ssl::AcmeChallengeStore,
         ssl_db: &Arc<crate::ssl::SslDatabase>,
         db: &Arc<JobDatabase>,
@@ -943,9 +955,27 @@ impl JobManager {
             });
         };
 
+        let dns_context = match (challenge, dns) {
+            (crate::ssl::AcmeChallengeKind::Dns01, Some(dns)) => {
+                let (provider, zone) = dns.zone_for(domain).await.map_err(|e| e.to_string())?;
+                Some(crate::ssl::acme::Dns01Context {
+                    provider,
+                    zone_id: zone.id,
+                    zone_name: zone.name,
+                    grace: std::time::Duration::from_secs(20),
+                })
+            }
+            (crate::ssl::AcmeChallengeKind::Dns01, None) => {
+                return Err("DNS-01 needs a connected DNS provider".to_string())
+            }
+            _ => None,
+        };
+
         let res = crate::ssl::acme::issue_letsencrypt_certificate(
             domain,
             email,
+            challenge,
+            dns_context,
             challenge_store,
             progress_cb,
         )
@@ -964,6 +994,10 @@ impl JobManager {
                 issuer: "Let's Encrypt",
                 expires_at: Some(res.expires_at),
             })
+            .map_err(|e| format!("Failed to update SSL database: {}", e))?;
+        // Renewal repeats the challenge that worked.
+        ssl_db
+            .set_challenge(challenge)
             .map_err(|e| format!("Failed to update SSL database: {}", e))?;
 
         // Same policy as the custom/self-signed paths: issuing a certificate never

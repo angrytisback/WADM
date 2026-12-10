@@ -133,7 +133,7 @@ async fn main() -> std::io::Result<()> {
     let job_manager_data = web::Data::new(job_manager.clone());
 
     // Start auto-renewal daemon
-    ssl::renewal::start_renewal_daemon(ssl_db.clone(), job_manager);
+    ssl::renewal::start_renewal_daemon(ssl_db.clone(), job_manager, dns_service.clone());
 
     let user_db = std::sync::Arc::new(
         auth::UserDatabase::new(db_path.clone()).expect("Failed to initialize User database"),
