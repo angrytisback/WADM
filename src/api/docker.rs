@@ -294,19 +294,14 @@ pub async fn control_container(
 }
 
 pub async fn get_status() -> impl Responder {
-    let installed = Command::new("which")
-        .arg("docker")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let installed = crate::drivers::cmd::command_exists("docker");
 
     // A reachable daemon socket means Docker is running even where there is no systemd
     // (containers); otherwise ask systemd.
     let mut running = installed && docker_daemon_reachable();
     if installed && !running {
-        if let Ok(output) = Command::new("sudo")
-            .args(["-n", "systemctl", "is-active", "docker"])
-            .output()
+        if let Ok(output) =
+            crate::drivers::cmd::run_read_only_std("systemctl", &["is-active", "docker"])
         {
             let s = String::from_utf8_lossy(&output.stdout);
             if s.trim() == "active" {
@@ -345,9 +340,7 @@ pub async fn start_service(
         }));
     }
 
-    let status = Command::new("sudo")
-        .args(["-n", "systemctl", "start", "docker"])
-        .status();
+    let status = crate::drivers::cmd::privileged_std("systemctl", &["start", "docker"]).status();
 
     match status {
         Ok(s) => {

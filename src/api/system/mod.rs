@@ -62,6 +62,10 @@ mod tests {
         assert!(!is_valid_system_groupname("grp;reboot"));
         assert!(!is_valid_system_groupname("grp\nroot"));
         assert!(!is_valid_system_groupname(""));
+        assert!(is_protected_system_group("root"));
+        assert!(is_protected_system_group("sudo"));
+        assert!(is_protected_system_group("docker"));
+        assert!(!is_protected_system_group("e2e_custom_grp"));
     }
 
     #[test]

@@ -54,10 +54,8 @@ pub async fn reboot_system(
 
     actix_web::rt::spawn(async {
         tokio::time::sleep(tokio::time::Duration::from_millis(800)).await;
-        let _ = Command::new("sudo")
-            .args(["-n", "shutdown", "-r", "now"])
-            .output();
-        let _ = Command::new("sudo").args(["-n", "reboot"]).output();
+        let _ = crate::drivers::cmd::privileged_std("shutdown", &["-r", "now"]).output();
+        let _ = crate::drivers::cmd::privileged_std("reboot", &[]).output();
     });
     HttpResponse::Ok().json("Reboot initiated. Server is restarting now.")
 }
@@ -127,10 +125,8 @@ pub async fn handle_power_action(
             );
             actix_web::rt::spawn(async {
                 tokio::time::sleep(tokio::time::Duration::from_millis(800)).await;
-                let _ = Command::new("sudo")
-                    .args(["-n", "shutdown", "-r", "now"])
-                    .output();
-                let _ = Command::new("sudo").args(["-n", "reboot"]).output();
+                let _ = crate::drivers::cmd::privileged_std("shutdown", &["-r", "now"]).output();
+                let _ = crate::drivers::cmd::privileged_std("reboot", &[]).output();
             });
             HttpResponse::Ok().json("Reboot initiated. Server is restarting now.")
         }
@@ -146,17 +142,15 @@ pub async fn handle_power_action(
             );
             actix_web::rt::spawn(async {
                 tokio::time::sleep(tokio::time::Duration::from_millis(800)).await;
-                let _ = Command::new("sudo")
-                    .args(["-n", "shutdown", "-h", "now"])
-                    .output();
+                let _ = crate::drivers::cmd::privileged_std("shutdown", &["-h", "now"]).output();
             });
             HttpResponse::Ok().json("Shutdown initiated. Server is powering down now.")
         }
         "schedule" | "schedule_shutdown" => {
             let mins = if total_minutes > 0 { total_minutes } else { 60 };
-            let output = Command::new("sudo")
-                .args(["-n", "shutdown", "-h", &format!("+{}", mins)])
-                .output();
+            let time_arg = format!("+{}", mins);
+            let output =
+                crate::drivers::cmd::privileged_std("shutdown", &["-h", &time_arg]).output();
             match output {
                 Ok(o) if o.status.success() => {
                     audit.log(
@@ -188,9 +182,9 @@ pub async fn handle_power_action(
         }
         "schedule_reboot" => {
             let mins = if total_minutes > 0 { total_minutes } else { 60 };
-            let output = Command::new("sudo")
-                .args(["-n", "shutdown", "-r", &format!("+{}", mins)])
-                .output();
+            let time_arg = format!("+{}", mins);
+            let output =
+                crate::drivers::cmd::privileged_std("shutdown", &["-r", &time_arg]).output();
             match output {
                 Ok(o) if o.status.success() => {
                     audit.log(
@@ -221,7 +215,7 @@ pub async fn handle_power_action(
             }
         }
         "cancel" => {
-            let output = Command::new("sudo").args(["-n", "shutdown", "-c"]).output();
+            let output = crate::drivers::cmd::privileged_std("shutdown", &["-c"]).output();
             match output {
                 Ok(o) if o.status.success() => {
                     audit.log(
@@ -280,8 +274,7 @@ fn get_memory_metrics_kb() -> (u64, u64, u64, u64) {
 
 fn write_kernel_tunable(path: &str, val: &str) -> std::io::Result<std::process::Output> {
     use std::io::Write;
-    let mut child = Command::new("sudo")
-        .args(["-n", "tee", path])
+    let mut child = crate::drivers::cmd::privileged_std("tee", &[path])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -350,76 +343,137 @@ fn do_memory_flush() -> MaintenanceResult {
 fn do_cache_clean() -> MaintenanceResult {
     let (_, avail_before, _, _) = get_memory_metrics_kb();
     let mut logs = Vec::new();
+    let mut any_success = false;
+    let mut any_failure = false;
+
+    let run_clean = |prog: &str,
+                     args: &[&str],
+                     ok_msg: &str,
+                     logs: &mut Vec<String>,
+                     any_success: &mut bool,
+                     any_failure: &mut bool| {
+        match crate::drivers::cmd::privileged_std(prog, args).output() {
+            Ok(out) if out.status.success() => {
+                *any_success = true;
+                logs.push(ok_msg.to_string());
+            }
+            Ok(out) => {
+                *any_failure = true;
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                logs.push(format!("{} clean failed: {}", prog, err));
+            }
+            Err(e) => {
+                *any_failure = true;
+                logs.push(format!("{} clean failed: {}", prog, e));
+            }
+        }
+    };
 
     // 1. Package manager cache cleaning
-    if Command::new("which")
-        .arg("apt-get")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        let _ = Command::new("sudo")
-            .args(["-n", "apt-get", "clean"])
-            .output();
-        let _ = Command::new("sudo")
-            .args(["-n", "apt-get", "autoclean"])
-            .output();
-        logs.push("Cleaned APT package cache archives.".to_string());
-    } else if Command::new("which")
-        .arg("dnf")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        let _ = Command::new("sudo")
-            .args(["-n", "dnf", "clean", "all"])
-            .output();
-        logs.push("Cleaned DNF package cache archives.".to_string());
-    } else if Command::new("which")
-        .arg("pacman")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        let _ = Command::new("sudo")
-            .args(["-n", "pacman", "-Sc", "--noconfirm"])
-            .output();
-        logs.push("Cleaned Pacman package cache archives.".to_string());
+    if crate::drivers::cmd::command_exists("apt-get") {
+        run_clean(
+            "apt-get",
+            &["clean"],
+            "Cleaned APT package cache archives.",
+            &mut logs,
+            &mut any_success,
+            &mut any_failure,
+        );
+        let _ = crate::drivers::cmd::privileged_std("apt-get", &["autoclean"]).output();
+    } else if crate::drivers::cmd::command_exists("dnf") {
+        run_clean(
+            "dnf",
+            &["clean", "all"],
+            "Cleaned DNF package cache archives.",
+            &mut logs,
+            &mut any_success,
+            &mut any_failure,
+        );
+    } else if crate::drivers::cmd::command_exists("pacman") {
+        run_clean(
+            "pacman",
+            &["-Sc", "--noconfirm"],
+            "Cleaned Pacman package cache archives.",
+            &mut logs,
+            &mut any_success,
+            &mut any_failure,
+        );
+    } else if crate::drivers::cmd::command_exists("zypper") {
+        run_clean(
+            "zypper",
+            &["clean", "--all"],
+            "Cleaned Zypper package cache archives.",
+            &mut logs,
+            &mut any_success,
+            &mut any_failure,
+        );
+    } else if crate::drivers::cmd::command_exists("apk") {
+        run_clean(
+            "apk",
+            &["cache", "clean"],
+            "Cleaned APK package cache archives.",
+            &mut logs,
+            &mut any_success,
+            &mut any_failure,
+        );
     }
 
     // 2. Systemd journal logs vacuum (> 3 days)
-    if Command::new("which")
-        .arg("journalctl")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        let j_res = Command::new("sudo")
-            .args(["-n", "journalctl", "--vacuum-time=3d"])
-            .output();
-        if let Ok(j) = j_res {
-            let s = String::from_utf8_lossy(&j.stdout).trim().to_string();
-            if !s.is_empty() {
+    if crate::drivers::cmd::command_exists("journalctl") {
+        match crate::drivers::cmd::privileged_std("journalctl", &["--vacuum-time=3d"]).output() {
+            Ok(j) if j.status.success() => {
+                any_success = true;
+                let s = String::from_utf8_lossy(&j.stdout).trim().to_string();
+                if !s.is_empty() {
+                    logs.push(format!(
+                        "Journalctl vacuum: {}",
+                        s.lines().last().unwrap_or(&s)
+                    ));
+                } else {
+                    logs.push("Vacuumed systemd journal logs older than 3 days.".to_string());
+                }
+            }
+            Ok(j) => {
+                any_failure = true;
                 logs.push(format!(
-                    "Journalctl vacuum: {}",
-                    s.lines().last().unwrap_or(&s)
+                    "Journalctl vacuum failed: {}",
+                    String::from_utf8_lossy(&j.stderr).trim()
                 ));
-            } else {
-                logs.push("Vacuumed systemd journal logs older than 3 days.".to_string());
+            }
+            Err(e) => {
+                any_failure = true;
+                logs.push(format!("Journalctl vacuum failed: {}", e));
             }
         }
     }
 
     // 3. Drop filesystem caches
     let _ = Command::new("sync").status();
-    let _ = write_kernel_tunable("/proc/sys/vm/drop_caches", "3");
-    logs.push("Dropped kernel PageCache, dentries, and inode caches.".to_string());
+    match write_kernel_tunable("/proc/sys/vm/drop_caches", "3") {
+        Ok(o) if o.status.success() => {
+            any_success = true;
+            logs.push("Dropped kernel PageCache, dentries, and inode caches.".to_string());
+        }
+        Ok(o) => {
+            any_failure = true;
+            logs.push(format!(
+                "drop_caches failed: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Err(e) => {
+            any_failure = true;
+            logs.push(format!("drop_caches failed: {}", e));
+        }
+    }
 
     let (_, avail_after, _, _) = get_memory_metrics_kb();
     let freed_kb = avail_after.saturating_sub(avail_before);
     let freed_mb = (freed_kb as f64) / 1024.0;
 
-    let msg = if freed_mb > 1.0 {
+    let msg = if !any_success && any_failure {
+        "System cache cleanup failed (insufficient privileges).".to_string()
+    } else if freed_mb > 1.0 {
         format!(
             "System Cache Cleaned: Package archives, journal logs, and {:.1} MB RAM freed.",
             freed_mb
@@ -429,7 +483,7 @@ fn do_cache_clean() -> MaintenanceResult {
     };
 
     MaintenanceResult {
-        success: true,
+        success: any_success,
         action: "cache_clean".to_string(),
         message: msg,
         details: logs.join("\n"),
@@ -466,13 +520,11 @@ fn do_swap_flush() -> MaintenanceResult {
     }
 
     let res = (|| -> std::io::Result<std::process::Output> {
-        let off = Command::new("sudo")
-            .args(["-n", "swapoff", "-a"])
-            .output()?;
+        let off = crate::drivers::cmd::privileged_std("swapoff", &["-a"]).output()?;
         if !off.status.success() {
             return Ok(off);
         }
-        Command::new("sudo").args(["-n", "swapon", "-a"]).output()
+        crate::drivers::cmd::privileged_std("swapon", &["-a"]).output()
     })();
 
     match res {
@@ -504,7 +556,7 @@ fn do_swap_flush() -> MaintenanceResult {
 }
 
 fn do_trim() -> MaintenanceResult {
-    let res = Command::new("sudo").args(["-n", "fstrim", "-av"]).output();
+    let res = crate::drivers::cmd::privileged_std("fstrim", &["-av"]).output();
     match res {
         Ok(o) if o.status.success() => {
             let out = String::from_utf8_lossy(&o.stdout).trim().to_string();

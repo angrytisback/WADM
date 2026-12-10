@@ -189,6 +189,8 @@ pub async fn forward_to_korgan(
         if lname == "transfer-encoding"
             || lname == "connection"
             || lname.starts_with("access-control-")
+            || ((status == StatusCode::NO_CONTENT || status == StatusCode::NOT_MODIFIED)
+                && lname == "content-length")
         {
             continue;
         }

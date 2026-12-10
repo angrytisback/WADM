@@ -244,6 +244,12 @@ pub async fn get_dns_info() -> impl Responder {
     }
 }
 
+#[derive(Debug)]
+enum FlushDnsError {
+    Unavailable(String),
+    Failed(String),
+}
+
 pub async fn flush_dns(
     user: crate::auth::AuthenticatedUser,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
@@ -255,61 +261,99 @@ pub async fn flush_dns(
         }));
     }
 
-    let output = tokio::task::spawn_blocking(|| {
-        Command::new("sudo")
-            .args(["-n", "resolvectl", "flush-caches"])
+    let result = tokio::task::spawn_blocking(|| -> Result<(), FlushDnsError> {
+        let has_cmd = |bin: &str| {
+            Command::new("which")
+                .arg(bin)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+
+        let (bin, args): (&str, &[&str]) = if has_cmd("resolvectl") {
+            ("sudo", &["-n", "resolvectl", "flush-caches"])
+        } else if has_cmd("systemd-resolve") {
+            ("sudo", &["-n", "systemd-resolve", "--flush-caches"])
+        } else if has_cmd("nscd") {
+            ("sudo", &["-n", "nscd", "-i", "hosts"])
+        } else {
+            return Err(FlushDnsError::Unavailable(
+                "DNS cache flush is unavailable on this host (systemd-resolved / resolvectl is not installed)."
+                    .to_string(),
+            ));
+        };
+
+        let output = Command::new(bin)
+            .args(args)
             .output()
-            .or_else(|_| {
-                Command::new("sudo")
-                    .args(["-n", "systemd-resolve", "--flush-caches"])
-                    .output()
-            })
+            .map_err(|e| FlushDnsError::Failed(e.to_string()))?;
+
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("command not found")
+            || lower.contains("not found")
+            || lower.contains("could not activate remote peer")
+            || lower.contains("unit dbus-org.freedesktop.resolve1")
+            || lower.contains("not running")
+            || lower.contains("failed to flush caches")
+        {
+            return Err(FlushDnsError::Unavailable(
+                "DNS cache flush is unavailable on this host (systemd-resolved service is not running)."
+                    .to_string(),
+            ));
+        }
+
+        Err(FlushDnsError::Failed(if stderr.is_empty() {
+            "Failed to flush DNS cache".to_string()
+        } else {
+            stderr
+        }))
     })
     .await;
 
-    match output {
-        Ok(output) => match output {
-            Ok(o) => {
-                if o.status.success() {
-                    audit.log(
-                        &user.username,
-                        user.role.as_str(),
-                        "DNS_FLUSH",
-                        None,
-                        &user.client_ip,
-                        "SUCCESS",
-                        None,
-                    );
-                    HttpResponse::Ok().json("DNS cache flushed")
-                } else {
-                    let err = String::from_utf8_lossy(&o.stderr).to_string();
-                    log::warn!("DNS flush error: {}", err);
-                    audit.log(
-                        &user.username,
-                        user.role.as_str(),
-                        "DNS_FLUSH",
-                        None,
-                        &user.client_ip,
-                        "FAILED",
-                        Some(&err),
-                    );
-                    HttpResponse::InternalServerError().json("Failed to flush DNS cache")
-                }
-            }
-            Err(e) => {
-                log::error!("DNS flush command error: {}", e);
-                audit.log(
-                    &user.username,
-                    user.role.as_str(),
-                    "DNS_FLUSH",
-                    None,
-                    &user.client_ip,
-                    "FAILED",
-                    Some(&e.to_string()),
-                );
-                HttpResponse::InternalServerError().json("Failed to execute DNS flush")
-            }
-        },
+    match result {
+        Ok(Ok(())) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "DNS_FLUSH",
+                None,
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json("DNS cache flushed")
+        }
+        Ok(Err(FlushDnsError::Unavailable(msg))) => {
+            log::warn!("DNS flush unavailable: {}", msg);
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "DNS_FLUSH",
+                None,
+                &user.client_ip,
+                "FAILED",
+                Some(&msg),
+            );
+            HttpResponse::BadRequest().json(msg)
+        }
+        Ok(Err(FlushDnsError::Failed(err))) => {
+            log::warn!("DNS flush error: {}", err);
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "DNS_FLUSH",
+                None,
+                &user.client_ip,
+                "FAILED",
+                Some(&err),
+            );
+            HttpResponse::InternalServerError().json("Failed to flush DNS cache")
+        }
         Err(e) => {
             log::error!("DNS flush task error: {}", e);
             audit.log(

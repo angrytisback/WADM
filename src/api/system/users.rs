@@ -1,6 +1,5 @@
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
 // ============================================================================
 // Linux OS System Users & Groups API (cPanel / Server Management)
@@ -268,26 +267,16 @@ pub async fn create_system_user(
     }
     args.push(username);
 
-    let res = Command::new("sudo")
-        .args(["-n", "useradd"])
-        .args(&args)
-        .output()
-        .or_else(|_| Command::new("useradd").args(&args).output());
+    let res = crate::drivers::cmd::privileged_std("useradd", &args).output();
 
     match res {
         Ok(out) if out.status.success() => {
             if let Some(ref pwd) = body.password {
                 if !pwd.is_empty() {
                     let chpasswd_input = format!("{}:{}\n", username, pwd);
-                    let child = Command::new("sudo")
-                        .args(["-n", "chpasswd"])
+                    let child = crate::drivers::cmd::privileged_std("chpasswd", &[])
                         .stdin(std::process::Stdio::piped())
-                        .spawn()
-                        .or_else(|_| {
-                            Command::new("chpasswd")
-                                .stdin(std::process::Stdio::piped())
-                                .spawn()
-                        });
+                        .spawn();
                     if let Ok(mut c) = child {
                         if let Some(mut stdin) = c.stdin.take() {
                             use std::io::Write;
@@ -353,20 +342,42 @@ pub async fn update_system_user(
         }));
     }
 
+    let run_checked = |program: &str, args: &[&str]| -> Result<(), String> {
+        let out = crate::drivers::cmd::privileged_std(program, args)
+            .output()
+            .map_err(|e| format!("Failed to execute {}: {}", program, e))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if stderr.is_empty() {
+                format!("{} exited with code {:?}", program, out.status.code())
+            } else {
+                stderr
+            })
+        }
+    };
+
     if let Some(ref shell) = body.shell {
         if !is_valid_system_shell(shell) {
             return HttpResponse::BadRequest().json(serde_json::json!({
                 "error": "Invalid shell: must be an absolute path without whitespace, control, or special characters"
             }));
         }
-        let _ = Command::new("sudo")
-            .args(["-n", "usermod", "-s", shell, &username])
-            .output()
-            .or_else(|_| {
-                Command::new("usermod")
-                    .args(["-s", shell, &username])
-                    .output()
-            });
+        if let Err(err_msg) = run_checked("usermod", &["-s", shell, &username]) {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_UPDATE",
+                Some(&username),
+                &user.client_ip,
+                "FAILED",
+                Some(&err_msg),
+            );
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": err_msg
+            }));
+        }
     }
 
     if let Some(ref groups) = body.groups {
@@ -378,22 +389,38 @@ pub async fn update_system_user(
             }
         }
         let grps_str = groups.join(",");
-        let _ = Command::new("sudo")
-            .args(["-n", "usermod", "-G", &grps_str, &username])
-            .output()
-            .or_else(|_| {
-                Command::new("usermod")
-                    .args(["-G", &grps_str, &username])
-                    .output()
-            });
+        if let Err(err_msg) = run_checked("usermod", &["-G", &grps_str, &username]) {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_UPDATE",
+                Some(&username),
+                &user.client_ip,
+                "FAILED",
+                Some(&err_msg),
+            );
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": err_msg
+            }));
+        }
     }
 
     if let Some(locked) = body.locked {
         let flag = if locked { "-l" } else { "-u" };
-        let _ = Command::new("sudo")
-            .args(["-n", "passwd", flag, &username])
-            .output()
-            .or_else(|_| Command::new("passwd").args([flag, &username]).output());
+        if let Err(err_msg) = run_checked("passwd", &[flag, &username]) {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_UPDATE",
+                Some(&username),
+                &user.client_ip,
+                "FAILED",
+                Some(&err_msg),
+            );
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": err_msg
+            }));
+        }
     }
 
     if let Some(ref pwd) = body.password {
@@ -404,21 +431,45 @@ pub async fn update_system_user(
         }
         if !pwd.is_empty() {
             let chpasswd_input = format!("{}:{}\n", username, pwd);
-            let child = Command::new("sudo")
-                .args(["-n", "chpasswd"])
+            let child = crate::drivers::cmd::privileged_std("chpasswd", &[])
                 .stdin(std::process::Stdio::piped())
-                .spawn()
-                .or_else(|_| {
-                    Command::new("chpasswd")
-                        .stdin(std::process::Stdio::piped())
-                        .spawn()
-                });
-            if let Ok(mut c) = child {
-                if let Some(mut stdin) = c.stdin.take() {
-                    use std::io::Write;
-                    let _ = stdin.write_all(chpasswd_input.as_bytes());
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn();
+            let pwd_res: Result<(), String> = match child {
+                Ok(mut c) => {
+                    if let Some(mut stdin) = c.stdin.take() {
+                        use std::io::Write;
+                        let _ = stdin.write_all(chpasswd_input.as_bytes());
+                    }
+                    match c.wait_with_output() {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => {
+                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            Err(if stderr.is_empty() {
+                                format!("chpasswd exited with code {:?}", out.status.code())
+                            } else {
+                                stderr
+                            })
+                        }
+                        Err(e) => Err(format!("Failed waiting on chpasswd: {}", e)),
+                    }
                 }
-                let _ = c.wait();
+                Err(e) => Err(format!("Failed to execute chpasswd: {}", e)),
+            };
+            if let Err(err_msg) = pwd_res {
+                audit.log(
+                    &user.username,
+                    user.role.as_str(),
+                    "SYSTEM_USER_UPDATE",
+                    Some(&username),
+                    &user.client_ip,
+                    "FAILED",
+                    Some(&err_msg),
+                );
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": err_msg
+                }));
             }
         }
     }
@@ -460,24 +511,68 @@ pub async fn delete_system_user(
         }));
     }
 
-    let _ = Command::new("sudo")
-        .args(["-n", "userdel", "-r", &username])
-        .output()
-        .or_else(|_| Command::new("userdel").args(["-r", &username]).output());
+    let res = crate::drivers::cmd::privileged_std("userdel", &["-r", &username]).output();
 
-    audit.log(
-        &user.username,
-        user.role.as_str(),
-        "SYSTEM_USER_DELETE",
-        Some(&username),
-        &user.client_ip,
-        "SUCCESS",
-        None,
-    );
-    HttpResponse::Ok().json(serde_json::json!({
-        "status": "ok",
-        "message": format!("System user '{}' deleted", username)
-    }))
+    match res {
+        Ok(out) if out.status.success() => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_DELETE",
+                Some(&username),
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": format!("System user '{}' deleted", username)
+            }))
+        }
+        Ok(out) => {
+            let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let detail = if err_msg.is_empty() {
+                format!("Failed to delete system user '{}'", username)
+            } else {
+                err_msg
+            };
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_DELETE",
+                Some(&username),
+                &user.client_ip,
+                "FAILED",
+                Some(&detail),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": detail
+            }))
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_USER_DELETE",
+                Some(&username),
+                &user.client_ip,
+                "FAILED",
+                Some(&e.to_string()),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": format!("Failed to execute userdel: {}", e)
+            }))
+        }
+    }
+}
+
+const PROTECTED_SYSTEM_GROUPS: &[&str] = &[
+    "root", "sudo", "wheel", "shadow", "adm", "tty", "disk", "bin", "sys", "daemon", "staff",
+    "users", "docker",
+];
+
+pub fn is_protected_system_group(name: &str) -> bool {
+    PROTECTED_SYSTEM_GROUPS.contains(&name.trim())
 }
 
 pub async fn create_system_group(
@@ -496,22 +591,141 @@ pub async fn create_system_group(
             "error": "Invalid group name: must be 1-32 alphanumeric characters, underscore, or hyphen, and cannot start with a hyphen"
         }));
     }
-    let _ = Command::new("sudo")
-        .args(["-n", "groupadd", name])
-        .output()
-        .or_else(|_| Command::new("groupadd").args([name]).output());
+    let res = crate::drivers::cmd::privileged_std("groupadd", &[name]).output();
 
-    audit.log(
-        &user.username,
-        user.role.as_str(),
-        "SYSTEM_GROUP_CREATE",
-        Some(name),
-        &user.client_ip,
-        "SUCCESS",
-        None,
-    );
-    HttpResponse::Ok().json(serde_json::json!({
-        "status": "ok",
-        "message": format!("Group '{}' created", name)
-    }))
+    match res {
+        Ok(out) if out.status.success() => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_CREATE",
+                Some(name),
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": format!("Group '{}' created", name)
+            }))
+        }
+        Ok(out) => {
+            let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_CREATE",
+                Some(name),
+                &user.client_ip,
+                "FAILED",
+                Some(&err_msg),
+            );
+            if err_msg.to_ascii_lowercase().contains("already exists") {
+                HttpResponse::BadRequest().json(serde_json::json!({
+                    "error": err_msg
+                }))
+            } else {
+                HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": if err_msg.is_empty() { format!("Failed to create group '{}'", name) } else { err_msg }
+                }))
+            }
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_CREATE",
+                Some(name),
+                &user.client_ip,
+                "FAILED",
+                Some(&e.to_string()),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": format!("Failed to execute groupadd: {}", e)
+            }))
+        }
+    }
+}
+
+pub async fn delete_system_group(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    path: web::Path<String>,
+) -> impl Responder {
+    if user.require_admin().is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Admin role required"
+        }));
+    }
+    let name = path.into_inner();
+    let trimmed = name.trim();
+    if !is_valid_system_groupname(trimmed) {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "Invalid group name: must be 1-32 alphanumeric characters, underscore, or hyphen, and cannot start with a hyphen"
+        }));
+    }
+    if is_protected_system_group(trimmed) {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": format!("Deleting protected system group '{}' is forbidden", trimmed)
+        }));
+    }
+
+    let res = crate::drivers::cmd::privileged_std("groupdel", &[trimmed]).output();
+
+    match res {
+        Ok(out) if out.status.success() => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_DELETE",
+                Some(trimmed),
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": format!("Group '{}' deleted", trimmed)
+            }))
+        }
+        Ok(out) => {
+            let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_DELETE",
+                Some(trimmed),
+                &user.client_ip,
+                "FAILED",
+                Some(&err_msg),
+            );
+            if err_msg.to_ascii_lowercase().contains("does not exist") {
+                HttpResponse::NotFound().json(serde_json::json!({
+                    "error": err_msg
+                }))
+            } else if err_msg.to_ascii_lowercase().contains("primary group") {
+                HttpResponse::BadRequest().json(serde_json::json!({
+                    "error": err_msg
+                }))
+            } else {
+                HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": if err_msg.is_empty() { format!("Failed to delete group '{}'", trimmed) } else { err_msg }
+                }))
+            }
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "SYSTEM_GROUP_DELETE",
+                Some(trimmed),
+                &user.client_ip,
+                "FAILED",
+                Some(&e.to_string()),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": format!("Failed to execute groupdel: {}", e)
+            }))
+        }
+    }
 }

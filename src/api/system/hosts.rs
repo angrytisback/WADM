@@ -1,6 +1,5 @@
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
 // ============================================================================
 // cPanel Suite: Hosts & DNS Manager API
@@ -71,24 +70,73 @@ pub async fn update_hosts_file(
     };
 
     use std::io::Write;
-    if temp.write_all(body.content.as_bytes()).is_ok() {
-        let temp_path = temp.path().to_string_lossy().to_string();
-        let _ = Command::new("sudo")
-            .args(["-n", "cp", &temp_path, "/etc/hosts"])
-            .output();
+    if let Err(e) = temp.write_all(body.content.as_bytes()) {
+        audit.log(
+            &user.username,
+            user.role.as_str(),
+            "HOSTS_UPDATE",
+            None,
+            &user.client_ip,
+            "FAILED",
+            Some(&e.to_string()),
+        );
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": format!("Failed to write temporary hosts file: {}", e)
+        }));
     }
 
-    audit.log(
-        &user.username,
-        user.role.as_str(),
-        "HOSTS_UPDATE",
-        None,
-        &user.client_ip,
-        "SUCCESS",
-        None,
-    );
-    HttpResponse::Ok().json(serde_json::json!({
-        "status": "ok",
-        "message": "/etc/hosts updated successfully"
-    }))
+    let temp_path = temp.path().to_string_lossy().to_string();
+    let copy_res = crate::drivers::cmd::privileged_std("cp", &[&temp_path, "/etc/hosts"]).output();
+
+    match copy_res {
+        Ok(out) if out.status.success() => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "HOSTS_UPDATE",
+                None,
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": "/etc/hosts updated successfully"
+            }))
+        }
+        Ok(out) => {
+            let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let detail = if err_msg.is_empty() {
+                format!("cp exited with code {:?}", out.status.code())
+            } else {
+                err_msg
+            };
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "HOSTS_UPDATE",
+                None,
+                &user.client_ip,
+                "FAILED",
+                Some(&detail),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": detail
+            }))
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "HOSTS_UPDATE",
+                None,
+                &user.client_ip,
+                "FAILED",
+                Some(&e.to_string()),
+            );
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": format!("Failed to update /etc/hosts: {}", e)
+            }))
+        }
+    }
 }

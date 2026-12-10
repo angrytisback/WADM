@@ -209,7 +209,12 @@ fn route_access_info(
                     port,
                 )
             } else if let Some(ref p) = route.path_prefix {
-                (Some(p.clone()), Some("path".to_string()), port)
+                let normalized = if p.ends_with('/') {
+                    p.clone()
+                } else {
+                    format!("{}/", p)
+                };
+                (Some(normalized), Some("path".to_string()), port)
             } else {
                 (None, None, port)
             }
@@ -526,11 +531,13 @@ pub async fn install_app(
                 (Some(d.clone()), None, format!("https://{}", d))
             } else {
                 let p = format!("/apps/{}", template.id);
-                (None, Some(p.clone()), p)
+                let display = format!("/apps/{}/", template.id);
+                (None, Some(p), display)
             }
         } else {
             let p = format!("/apps/{}", template.id);
-            (None, Some(p.clone()), p)
+            let display = format!("/apps/{}/", template.id);
+            (None, Some(p), display)
         };
         access_url = Some(url_display);
 
@@ -803,5 +810,16 @@ mod tests {
             sanitize_compose_domain(Some(&"a".repeat(254))),
             "example.com"
         );
+    }
+
+    #[test]
+    fn test_route_access_info_normalizes_trailing_slash() {
+        let db = ProxyDatabase::new_in_memory().unwrap();
+        db.create_or_update_route(&route("vaultwarden", 18080))
+            .unwrap();
+        let (url, mode, port) = route_access_info(&db, "vaultwarden");
+        assert_eq!(url.as_deref(), Some("/apps/vaultwarden/"));
+        assert_eq!(mode.as_deref(), Some("path"));
+        assert_eq!(port, Some(18080));
     }
 }

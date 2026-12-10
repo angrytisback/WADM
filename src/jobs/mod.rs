@@ -55,6 +55,12 @@ pub enum JobTaskPayload {
     PackageUpdateAll {
         manager: String,
     },
+    PackageInstall {
+        package_name: String,
+        refresh_cmd: Option<(String, Vec<String>)>,
+        install_cmd: String,
+        install_args: Vec<String>,
+    },
     DbBackup {
         engine: String,
         db: String,
@@ -336,6 +342,23 @@ impl JobManager {
                     JobTaskPayload::PackageUpdateAll { manager } => {
                         Self::execute_package_update(&job_id, &manager, &db_clone, &tx_log).await
                     }
+                    JobTaskPayload::PackageInstall {
+                        package_name,
+                        refresh_cmd,
+                        install_cmd,
+                        install_args,
+                    } => {
+                        Self::execute_package_install(
+                            &job_id,
+                            &package_name,
+                            refresh_cmd,
+                            &install_cmd,
+                            &install_args,
+                            &db_clone,
+                            &tx_log,
+                        )
+                        .await
+                    }
                     JobTaskPayload::DbBackup {
                         engine,
                         db,
@@ -562,35 +585,62 @@ impl JobManager {
             timestamp: Utc::now().to_rfc3339(),
         });
 
-        match manager {
-            "apt" => {
-                let _ = db.append_log(job_id, "$ sudo -n apt-get update");
-                let mut update_cmd = Command::new("sudo");
-                update_cmd.args(["-n", "apt-get", "update"]);
-                let _ = Self::stream_command_output(job_id, update_cmd, db, tx_log, 30).await;
-
-                let _ = db.append_log(job_id, "$ sudo -n apt-get upgrade -y");
-                let mut upgrade_cmd = Command::new("sudo");
-                upgrade_cmd.args(["-n", "apt-get", "upgrade", "-y"]);
-                Self::stream_command_output(job_id, upgrade_cmd, db, tx_log, 70).await?;
-            }
-            "dnf" => {
-                let _ = db.append_log(job_id, "$ sudo -n dnf upgrade -y");
-                let mut cmd = Command::new("sudo");
-                cmd.args(["-n", "dnf", "upgrade", "-y"]);
-                Self::stream_command_output(job_id, cmd, db, tx_log, 50).await?;
-            }
-            "pacman" => {
-                let _ = db.append_log(job_id, "$ sudo -n pacman -Syu --noconfirm");
-                let mut cmd = Command::new("sudo");
-                cmd.args(["-n", "pacman", "-Syu", "--noconfirm"]);
-                Self::stream_command_output(job_id, cmd, db, tx_log, 50).await?;
-            }
-            _ => return Err(format!("Unsupported package manager: {}", manager)),
+        let pm = crate::drivers::registry::DriverRegistry::detect_and_init().package_manager;
+        if let Some((rcmd, rargs)) = pm.build_refresh_command() {
+            let line = format!("$ {} {}", rcmd, rargs.join(" "));
+            let _ = db.append_log(job_id, &line);
+            let mut update_cmd = Command::new(&rcmd);
+            update_cmd.args(&rargs);
+            let _ = Self::stream_command_output(job_id, update_cmd, db, tx_log, 30).await;
         }
+
+        let (ucmd, uargs) = pm.build_upgrade_command();
+        let line = format!("$ {} {}", ucmd, uargs.join(" "));
+        let _ = db.append_log(job_id, &line);
+        let mut upgrade_cmd = Command::new(&ucmd);
+        upgrade_cmd.args(&uargs);
+        Self::stream_command_output(job_id, upgrade_cmd, db, tx_log, 70).await?;
 
         crate::api::pkgmgr::invalidate_upgradable_cache();
         Ok("System packages upgraded successfully".to_string())
+    }
+
+    async fn execute_package_install(
+        job_id: &str,
+        package_name: &str,
+        refresh_cmd: Option<(String, Vec<String>)>,
+        install_cmd: &str,
+        install_args: &[String],
+        db: &Arc<JobDatabase>,
+        tx_log: &broadcast::Sender<JobLogEvent>,
+    ) -> Result<String, String> {
+        let start_msg = format!("--- Installing package '{}' ---", package_name);
+        let _ = db.append_log(job_id, &start_msg);
+        let _ = tx_log.send(JobLogEvent {
+            job_id: job_id.to_string(),
+            event_type: "log".to_string(),
+            line: start_msg,
+            status: "running".to_string(),
+            progress: 10,
+            timestamp: Utc::now().to_rfc3339(),
+        });
+
+        if let Some((rcmd, rargs)) = refresh_cmd {
+            let line = format!("$ {} {}", rcmd, rargs.join(" "));
+            let _ = db.append_log(job_id, &line);
+            let mut cmd = Command::new(&rcmd);
+            cmd.args(&rargs);
+            Self::stream_command_output(job_id, cmd, db, tx_log, 30).await?;
+        }
+
+        let install_line = format!("$ {} {}", install_cmd, install_args.join(" "));
+        let _ = db.append_log(job_id, &install_line);
+        let mut cmd = Command::new(install_cmd);
+        cmd.args(install_args);
+        Self::stream_command_output(job_id, cmd, db, tx_log, 75).await?;
+
+        crate::api::pkgmgr::invalidate_upgradable_cache();
+        Ok(format!("Package '{}' installed successfully", package_name))
     }
 
     async fn execute_db_backup(

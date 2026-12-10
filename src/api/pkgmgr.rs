@@ -176,29 +176,9 @@ pub async fn upgrade_package(
         });
     }
 
-    let (cmd, args) = match registry.package_manager.name() {
-        "pacman" => (
-            "sudo",
-            vec!["-n", "pacman", "-S", "--noconfirm", &body.name],
-        ),
-        "apt" => (
-            "sudo",
-            vec![
-                "-n",
-                "apt-get",
-                "install",
-                "-y",
-                "--only-upgrade",
-                &body.name,
-            ],
-        ),
-        "dnf" => ("sudo", vec!["-n", "dnf", "upgrade", "-y", &body.name]),
-        _ => {
-            return HttpResponse::BadRequest().json(ErrorResponse {
-                error: "Unknown package manager".to_string(),
-            })
-        }
-    };
+    let (cmd, args) = registry
+        .package_manager
+        .build_upgrade_single_command(&body.name);
 
     let output = Command::new(cmd).args(&args).output().await;
     match output {
@@ -269,6 +249,7 @@ pub async fn refresh_package_index(
 pub async fn install_package(
     user: crate::auth::AuthenticatedUser,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    job_manager: web::Data<Arc<crate::api::jobs::JobManager>>,
     body: web::Json<PackageAction>,
     registry: web::Data<DriverRegistry>,
 ) -> impl Responder {
@@ -291,53 +272,39 @@ pub async fn install_package(
         });
     }
 
-    if let Err(msg) = refresh_package_index(registry.package_manager.as_ref()).await {
-        log::error!("{}", msg);
-        audit.log(
-            &user.username,
-            user.role.as_str(),
-            "PACKAGE_INSTALL",
-            Some(&body.name),
-            &user.client_ip,
-            "FAILED",
-            Some(&msg),
-        );
-        return HttpResponse::InternalServerError().json(ErrorResponse { error: msg });
-    }
+    let refresh_cmd = registry.package_manager.build_refresh_command();
+    let (install_cmd, install_args) = registry.package_manager.build_install_command(&body.name);
 
-    let (cmd, args) = registry.package_manager.build_install_command(&body.name);
-    let output = Command::new(&cmd).args(&args).output().await;
-    match output {
-        Ok(o) if o.status.success() => {
-            info!("Successfully installed package: {}", body.name);
-            invalidate_upgradable_cache();
+    match job_manager
+        .enqueue_job(
+            "package_install",
+            crate::api::jobs::JobTaskPayload::PackageInstall {
+                package_name: body.name.clone(),
+                refresh_cmd,
+                install_cmd,
+                install_args,
+            },
+        )
+        .await
+    {
+        Ok(job_id) => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
                 "PACKAGE_INSTALL",
                 Some(&body.name),
                 &user.client_ip,
-                "SUCCESS",
-                None,
+                "ACCEPTED",
+                Some(&format!("Enqueued job {}", job_id)),
             );
-            HttpResponse::Ok().json(format!("Package {} installed successfully", body.name))
-        }
-        Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).to_string();
-            log::error!("Install package failed: {}", stderr);
-            audit.log(
-                &user.username,
-                user.role.as_str(),
-                "PACKAGE_INSTALL",
-                Some(&body.name),
-                &user.client_ip,
-                "FAILED",
-                Some(&stderr),
-            );
-            HttpResponse::InternalServerError().json(ErrorResponse { error: stderr })
+            HttpResponse::Accepted().json(crate::api::jobs::JobActionResponse {
+                job_id,
+                status: "pending".to_string(),
+                message: format!("Installation of {} queued", body.name),
+            })
         }
         Err(e) => {
-            log::error!("Install package process failed: {}", e);
+            log::error!("Failed to enqueue package install job: {}", e);
             audit.log(
                 &user.username,
                 user.role.as_str(),
@@ -345,11 +312,9 @@ pub async fn install_package(
                 Some(&body.name),
                 &user.client_ip,
                 "FAILED",
-                Some(&e.to_string()),
+                Some(&e),
             );
-            HttpResponse::InternalServerError().json(ErrorResponse {
-                error: e.to_string(),
-            })
+            HttpResponse::InternalServerError().json(ErrorResponse { error: e })
         }
     }
 }

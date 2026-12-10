@@ -251,22 +251,27 @@ pub async fn list_dbs(
                     if engine == "postgres" {
                         if let Ok(db_out) = Command::new("docker")
                             .args([
-                                "exec", id, "psql", "-U", "postgres", "-l", "-t", "-A", "-F", "|",
+                                "exec",
+                                id,
+                                "psql",
+                                "-U",
+                                "postgres",
+                                "-t",
+                                "-A",
+                                "-c",
+                                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
                             ])
                             .output()
                         {
                             if db_out.status.success() {
                                 let db_stdout = String::from_utf8_lossy(&db_out.stdout);
-                                for db_line in db_stdout.lines() {
-                                    let db_parts: Vec<&str> = db_line.split('|').collect();
-                                    if !db_parts.is_empty() && !db_parts[0].trim().is_empty() {
-                                        dbs.push(Database {
-                                            name: db_parts[0].to_string(),
-                                            engine: "postgres".to_string(),
-                                            size: "Docker".to_string(),
-                                            container_id: Some(id.to_string()),
-                                        });
-                                    }
+                                for db_name in crate::drivers::database::parse_postgres_db_list(&db_stdout) {
+                                    dbs.push(Database {
+                                        name: db_name,
+                                        engine: "postgres".to_string(),
+                                        size: "Docker".to_string(),
+                                        container_id: Some(id.to_string()),
+                                    });
                                 }
                             }
                         }

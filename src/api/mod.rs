@@ -70,6 +70,9 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .route(web::get().to(system::list_system_groups))
             .route(web::post().to(system::create_system_group)),
     );
+    cfg.service(
+        web::resource("/system/groups/{name}").route(web::delete().to(system::delete_system_group)),
+    );
 
     // cPanel Management Suite: Cron, Hosts, Disks
     cfg.service(

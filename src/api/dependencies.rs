@@ -1,6 +1,6 @@
+use crate::drivers::cmd::{command_exists, privileged_std};
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
 #[derive(Serialize, Clone)]
 pub struct Dependency {
@@ -48,26 +48,28 @@ pub async fn check_dependencies() -> impl Responder {
     }
 
     // 1. Package Manager (Critical)
-    let pm_apt = check_command("apt");
-    let pm_dnf = check_command("dnf");
-    let pm_pacman = check_command("pacman");
+    let pm_apt = command_exists("apt") || command_exists("apt-get");
+    let pm_dnf = command_exists("dnf");
+    let pm_pacman = command_exists("pacman");
+    let pm_zypper = command_exists("zypper");
+    let pm_apk = command_exists("apk");
 
-    let has_pm = pm_apt || pm_dnf || pm_pacman;
+    let has_pm = pm_apt || pm_dnf || pm_pacman || pm_zypper || pm_apk;
 
     deps.push(Dependency {
         name: "Package Manager".to_string(),
-        command: "apt/dnf/pacman".to_string(),
+        command: "apt/dnf/pacman/zypper/apk".to_string(),
         installed: has_pm,
         optional: false,
         install_hint: if !has_pm {
-            Some("Install apt, dnf, or pacman".to_string())
+            Some("Install apt, dnf, pacman, zypper, or apk".to_string())
         } else {
             None
         },
     });
 
     // 1.5. PCI Utils (Critical for GPU)
-    let has_pci = check_command("lspci");
+    let has_pci = command_exists("lspci");
     deps.push(Dependency {
         name: "PCI Utilities".to_string(),
         command: "lspci".to_string(),
@@ -77,7 +79,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
 
     // 2. S.M.A.R.T. Tools (Optional)
-    let has_smart = check_command("smartctl");
+    let has_smart = command_exists("smartctl");
     deps.push(Dependency {
         name: "S.M.A.R.T. Tools".to_string(),
         command: "smartctl".to_string(),
@@ -90,6 +92,10 @@ pub async fn check_dependencies() -> impl Responder {
                 Some("sudo dnf install smartmontools".to_string())
             } else if pm_pacman {
                 Some("sudo pacman -S smartmontools".to_string())
+            } else if pm_zypper {
+                Some("sudo zypper install smartmontools".to_string())
+            } else if pm_apk {
+                Some("apk add smartmontools".to_string())
             } else {
                 Some("Install smartmontools".to_string())
             }
@@ -99,7 +105,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
 
     // 3. UFW Firewall (Optional)
-    let has_ufw = check_command("ufw");
+    let has_ufw = command_exists("ufw");
     deps.push(Dependency {
         name: "UFW Firewall".to_string(),
         command: "ufw".to_string(),
@@ -112,6 +118,10 @@ pub async fn check_dependencies() -> impl Responder {
                 Some("sudo dnf install ufw".to_string())
             } else if pm_pacman {
                 Some("sudo pacman -S ufw".to_string())
+            } else if pm_zypper {
+                Some("sudo zypper install ufw".to_string())
+            } else if pm_apk {
+                Some("apk add ufw".to_string())
             } else {
                 Some("Install ufw".to_string())
             }
@@ -121,7 +131,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
 
     // 4. Docker (Optional)
-    let has_docker = check_command("docker");
+    let has_docker = command_exists("docker");
     deps.push(Dependency {
         name: "Docker".to_string(),
         command: "docker".to_string(),
@@ -135,7 +145,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
 
     // 5. Sensors (Optional)
-    let has_sensors = check_command("sensors");
+    let has_sensors = command_exists("sensors");
     deps.push(Dependency {
         name: "Lm-Sensors".to_string(),
         command: "sensors".to_string(),
@@ -144,6 +154,8 @@ pub async fn check_dependencies() -> impl Responder {
         install_hint: if !has_sensors {
             if pm_apt {
                 Some("sudo apt install lm-sensors".to_string())
+            } else if pm_apk {
+                Some("apk add lm-sensors".to_string())
             } else {
                 Some("Install lm-sensors".to_string())
             }
@@ -153,7 +165,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
 
     // 5.5. Network Tools
-    let has_net = check_command("ss") || check_command("netstat");
+    let has_net = command_exists("ss") || command_exists("netstat");
     deps.push(Dependency {
         name: "Network Tools".to_string(),
         command: "ss/netstat".to_string(),
@@ -163,7 +175,7 @@ pub async fn check_dependencies() -> impl Responder {
     });
     // 6. NVIDIA GPU Tools (Optional)
     if has_nvidia_gpu {
-        let has_nvidia = check_command("nvidia-smi");
+        let has_nvidia = command_exists("nvidia-smi");
         deps.push(Dependency {
             name: "NVIDIA SMI".to_string(),
             command: "nvidia-smi".to_string(),
@@ -183,7 +195,7 @@ pub async fn check_dependencies() -> impl Responder {
 
     // 7. Intel GPU Tools (Optional)
     if has_intel_gpu {
-        let has_intel = check_command("intel_gpu_top");
+        let has_intel = command_exists("intel_gpu_top");
         deps.push(Dependency {
             name: "Intel GPU Tools".to_string(),
             command: "intel_gpu_top".to_string(),
@@ -203,7 +215,7 @@ pub async fn check_dependencies() -> impl Responder {
 
     // 8. AMD GPU Tools (Optional)
     if has_amd_gpu {
-        let has_amd = check_command("rocm-smi");
+        let has_amd = command_exists("rocm-smi");
         deps.push(Dependency {
             name: "ROCm SMI (AMD)".to_string(),
             command: "rocm-smi".to_string(),
@@ -223,14 +235,6 @@ pub async fn check_dependencies() -> impl Responder {
         dependencies: deps,
         critical_missing,
     })
-}
-
-fn check_command(cmd: &str) -> bool {
-    Command::new("which")
-        .arg(cmd)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 #[derive(Deserialize)]
@@ -258,12 +262,16 @@ pub async fn install_dependency(
     let name = body.name.as_str();
 
     // Determine package manager first
-    let (pm, install_args_prefix) = if check_command("apt") {
+    let (pm, install_args_prefix) = if command_exists("apt-get") || command_exists("apt") {
         ("apt-get", vec!["install", "-y"])
-    } else if check_command("pacman") {
+    } else if command_exists("pacman") {
         ("pacman", vec!["-S", "--noconfirm"])
-    } else if check_command("dnf") {
+    } else if command_exists("dnf") {
         ("dnf", vec!["install", "-y"])
+    } else if command_exists("zypper") {
+        ("zypper", vec!["--non-interactive", "install"])
+    } else if command_exists("apk") {
+        ("apk", vec!["add"])
     } else {
         return HttpResponse::InternalServerError().json("No supported package manager found");
     };
@@ -271,20 +279,21 @@ pub async fn install_dependency(
     // Security & Distro Awareness: Map dependency to distro-specific package name and command check
     let (package_name, cmd_check) = match (name, pm) {
         ("PCI Utilities", _) => ("pciutils", "lspci"),
-        ("Network Tools", "dnf") => ("iproute", "ss"),
+        ("Network Tools", "dnf") | ("Network Tools", "zypper") => ("iproute", "ss"),
         ("Network Tools", _) => ("iproute2", "ss"),
         ("S.M.A.R.T. Tools", _) => ("smartmontools", "smartctl"),
         ("UFW Firewall", _) => ("ufw", "ufw"),
         ("Lm-Sensors", "pacman") => ("lm_sensors", "sensors"),
         ("Lm-Sensors", _) => ("lm-sensors", "sensors"),
-        ("Docker", "pacman") => ("docker", "docker"),
-        ("Docker", "dnf") => ("docker", "docker"),
+        ("Docker", "pacman") | ("Docker", "dnf") | ("Docker", "zypper") | ("Docker", "apk") => {
+            ("docker", "docker")
+        }
         ("Docker", _) => ("docker.io", "docker"),
         ("Intel GPU Tools", _) => ("intel-gpu-tools", "intel_gpu_top"),
         _ => return HttpResponse::BadRequest().json("Invalid dependency name"),
     };
 
-    if check_command(cmd_check) {
+    if command_exists(cmd_check) {
         return HttpResponse::Ok().json(format!("{} is already installed.", name));
     }
 
@@ -373,13 +382,20 @@ enum InstallOutcome {
     SpawnFailed(String),
 }
 
-/// Blocking: refresh the apt index (fresh images ship empty lists), then install.
+/// Blocking: refresh the package index when required, then install.
 fn run_install(pm: &str, install_args: &[String]) -> InstallOutcome {
     if pm == "apt-get" {
-        match Command::new("sudo")
-            .args(["-n", "apt-get", "update"])
-            .output()
-        {
+        match privileged_std("apt-get", &["update"]).output() {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                return InstallOutcome::RefreshFailed(
+                    String::from_utf8_lossy(&o.stderr).trim().to_string(),
+                )
+            }
+            Err(e) => return InstallOutcome::RefreshFailed(e.to_string()),
+        }
+    } else if pm == "apk" {
+        match privileged_std("apk", &["update"]).output() {
             Ok(o) if o.status.success() => {}
             Ok(o) => {
                 return InstallOutcome::RefreshFailed(
@@ -389,12 +405,8 @@ fn run_install(pm: &str, install_args: &[String]) -> InstallOutcome {
             Err(e) => return InstallOutcome::RefreshFailed(e.to_string()),
         }
     }
-    match Command::new("sudo")
-        .arg("-n")
-        .arg(pm)
-        .args(install_args)
-        .output()
-    {
+    let arg_refs: Vec<&str> = install_args.iter().map(String::as_str).collect();
+    match privileged_std(pm, &arg_refs).output() {
         Ok(o) => InstallOutcome::Finished {
             success: o.status.success(),
             stdout: String::from_utf8_lossy(&o.stdout).to_string(),

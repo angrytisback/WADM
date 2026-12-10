@@ -160,15 +160,12 @@ fn fill_amd_stats(stats: &mut GpuStats, card_name: &str) {
 
 fn fill_intel_stats(stats: &mut GpuStats, card_name: &str) {
     log::trace!("Gathering Intel GPU stats for {}", card_name);
-    let has_intel_top = Command::new("which")
-        .arg("intel_gpu_top")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let has_intel_top = crate::drivers::cmd::command_exists("intel_gpu_top");
     if has_intel_top {
-        let output = Command::new("sudo")
-            .args(["-n", "intel_gpu_top", "-J", "-s", "200", "-n", "1"])
-            .output();
+        let output = crate::drivers::cmd::run_read_only_std(
+            "intel_gpu_top",
+            &["-J", "-s", "200", "-n", "1"],
+        );
 
         if let Ok(o) = output {
             let stdout = String::from_utf8_lossy(&o.stdout);
@@ -498,17 +495,17 @@ fn get_interface_speed(iface: &str) -> u64 {
 }
 
 fn count_services(state: &str) -> u32 {
-    let output = Command::new("sudo")
-        .args([
-            "-n",
-            "systemctl",
+    let state_flag = format!("--state={}", state);
+    let output = crate::drivers::cmd::run_read_only_std(
+        "systemctl",
+        &[
             "list-units",
             "--type=service",
-            &format!("--state={}", state),
+            &state_flag,
             "--no-legend",
             "--no-pager",
-        ])
-        .output();
+        ],
+    );
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -533,9 +530,7 @@ fn get_cached_service_counts() -> (u32, u32) {
 }
 
 fn count_containers() -> u32 {
-    let output = Command::new("sudo")
-        .args(["-n", "docker", "ps", "-q"])
-        .output();
+    let output = crate::drivers::cmd::run_read_only_std("docker", &["ps", "-q"]);
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -798,9 +793,18 @@ pub async fn kill_process(
         }
     };
 
-    let output = std::process::Command::new("sudo")
-        .args(["-n", "kill", &format!("-{}", signal), &pid.to_string()])
+    let sig_arg = format!("-{}", signal);
+    let pid_arg = pid.to_string();
+    let direct_out = std::process::Command::new("kill")
+        .args([&sig_arg, &pid_arg])
         .output();
+    let output = match direct_out {
+        Ok(ref o) if o.status.success() => direct_out,
+        _ if !crate::drivers::cmd::is_effective_root() => std::process::Command::new("sudo")
+            .args(["-n", "kill", &sig_arg, &pid_arg])
+            .output(),
+        res => res,
+    };
 
     match output {
         Ok(o) => {

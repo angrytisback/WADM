@@ -657,6 +657,47 @@ async fn test_prx_05_unrouted_app_prefix() {
     assert!(msg.contains("No active reverse proxy route found"));
 }
 
+#[actix_web::test]
+async fn test_prx_06_subpath_without_trailing_slash_redirects_to_slash() {
+    let harness = TestHarness::new();
+    harness
+        .proxy_db
+        .create_or_update_route(&ProxyRoute {
+            id: "route-vw".to_string(),
+            app_id: "vaultwarden".to_string(),
+            domain: None,
+            path_prefix: Some("/apps/vaultwarden".to_string()),
+            target_url: "http://127.0.0.1:18080".to_string(),
+            websocket_support: true,
+            created_at: Utc::now().to_rfc3339(),
+        })
+        .unwrap();
+    let app = harness.create_service().await;
+
+    let req = TestRequest::get().uri("/apps/vaultwarden").to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        resp.headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/apps/vaultwarden/")
+    );
+
+    let req_qs = TestRequest::get()
+        .uri("/apps/vaultwarden?tab=login")
+        .to_request();
+    let resp_qs = test::call_service(&app, req_qs).await;
+    assert_eq!(resp_qs.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        resp_qs
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/apps/vaultwarden/?tab=login")
+    );
+}
+
 // ============================================================================
 // RBAC regression: endpoints that used to be reachable by any authenticated user
 // ============================================================================
