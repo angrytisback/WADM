@@ -445,6 +445,10 @@ def test_t1_f16_06_account_security_kvkk_export_and_deletion_cancel(server: Wadm
 
     with page.expect_response(lambda r: "/api/v1/users/me" in r.url and r.request.method == "DELETE") as r_del:
         page.get_by_role("button", name=re.compile(r"(delete account|schedule deletion|hesabı sil)", re.I)).first.click()
+        # Account deletion now asks for confirmation in a modal dialog before calling the API.
+        page.get_by_role("dialog").get_by_role(
+            "button", name=re.compile(r"^schedule deletion$", re.I)
+        ).click()
     assert r_del.value.status == 200
 
     with page.expect_response(lambda r: "/api/v1/users/me/deletion/cancel" in r.url) as r_can:

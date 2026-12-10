@@ -422,6 +422,10 @@ def test_t2_f16_05_ui_kvkk_pending_deletion_banner_visible(server: WadmServer, p
     _open_security_center(page)
     with page.expect_response(lambda r: "/api/v1/users/me" in r.url and r.request.method == "DELETE") as r_del:
         page.get_by_role("button", name=re.compile(r"(delete account|schedule deletion|hesabı sil)", re.I)).first.click()
+        # Account deletion now asks for confirmation in a modal dialog before calling the API.
+        page.get_by_role("dialog").get_by_role(
+            "button", name=re.compile(r"^schedule deletion$", re.I)
+        ).click()
     assert r_del.value.status == 200
     expect(
         page.get_by_text(re.compile(r"(pending.?deletion|scheduled|grace|silme|planlandı)", re.I)).first
