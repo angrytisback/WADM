@@ -30,17 +30,19 @@ COPY --from=frontend-builder /app/web/dist ./web/dist
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo/ .cargo/
 COPY crates/korgan/Cargo.toml crates/korgan/Cargo.toml
-RUN mkdir -p src crates/korgan/src && \
+RUN mkdir -p src crates/korgan/src benches && \
     echo "fn main() {}" > src/main.rs && \
     touch src/lib.rs && \
     echo "fn main() {}" > crates/korgan/src/main.rs && \
     touch crates/korgan/src/lib.rs && \
+    echo "fn main() {}" > benches/hot_paths.rs && \
     cargo build --release -p wadm && \
-    rm -rf src crates/korgan/src
+    rm -rf src crates/korgan/src benches
 
 # Build actual source code
 COPY src/ src/
 COPY crates/korgan/ crates/korgan/
+COPY benches/ benches/
 RUN touch src/main.rs src/lib.rs crates/korgan/src/main.rs crates/korgan/src/lib.rs && \
     cargo build --release -p wadm
 
