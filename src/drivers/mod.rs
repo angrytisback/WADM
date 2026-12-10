@@ -1,3 +1,4 @@
+pub mod cmd;
 pub mod database;
 pub mod error;
 pub mod firewall;

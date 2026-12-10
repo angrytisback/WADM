@@ -243,6 +243,23 @@ impl DatabaseDriver for MySqlDriver {
 
 pub struct PostgresDriver;
 
+pub fn parse_postgres_db_list(stdout: &str) -> Vec<String> {
+    let mut dbs = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Defense in depth: skip psql -l ACL continuation rows like `postgres=CTc/postgres` or `=c/postgres`
+        let first_field = trimmed.split('|').next().unwrap_or("").trim();
+        if first_field.is_empty() || first_field.contains('=') || first_field.contains('/') {
+            continue;
+        }
+        dbs.push(first_field.to_string());
+    }
+    dbs
+}
+
 #[async_trait]
 impl DatabaseDriver for PostgresDriver {
     fn engine(&self) -> &'static str {
@@ -251,7 +268,16 @@ impl DatabaseDriver for PostgresDriver {
 
     async fn list_databases(&self) -> Result<Vec<String>, AppError> {
         let output = TokioCommand::new("sudo")
-            .args(["-n", "-u", "postgres", "psql", "-l", "-t", "-A", "-F", "|"])
+            .args([
+                "-n",
+                "-u",
+                "postgres",
+                "psql",
+                "-t",
+                "-A",
+                "-c",
+                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
+            ])
             .output()
             .await
             .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
@@ -263,15 +289,7 @@ impl DatabaseDriver for PostgresDriver {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut dbs = Vec::new();
-        for line in stdout.lines() {
-            let parts: Vec<&str> = line.split('|').collect();
-            if !parts.is_empty() && !parts[0].trim().is_empty() {
-                dbs.push(parts[0].trim().to_string());
-            }
-        }
-
-        Ok(dbs)
+        Ok(parse_postgres_db_list(&stdout))
     }
 
     async fn list_tables(
@@ -492,5 +510,17 @@ mod tests {
                 "testdb"
             ]
         );
+    }
+
+    #[test]
+    fn test_parse_postgres_db_list_filters_acl_continuation_lines() {
+        let sample = "\
+wadm_test_db|postgres|UTF8|en_US.UTF-8|en_US.UTF-8|
+=c/postgres
+postgres=CTc/postgres
+postgres
+";
+        let dbs = parse_postgres_db_list(sample);
+        assert_eq!(dbs, vec!["wadm_test_db", "postgres"]);
     }
 }

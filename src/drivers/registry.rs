@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use super::database::{DatabaseDriver, MySqlDriver, PostgresDriver};
 use super::firewall::{FirewallDriver, UfwDriver};
-use super::package::{AptDriver, DnfDriver, PackageManagerDriver, PacmanDriver};
+use super::package::{
+    ApkDriver, AptDriver, DnfDriver, PackageManagerDriver, PacmanDriver, ZypperDriver,
+};
 
 #[derive(Clone)]
 pub struct DriverRegistry {
@@ -39,6 +41,12 @@ impl DriverRegistry {
         } else if PacmanDriver.is_available() {
             log::info!("Detected package manager: PACMAN (PacmanDriver)");
             Arc::new(PacmanDriver)
+        } else if ZypperDriver.is_available() {
+            log::info!("Detected package manager: ZYPPER (ZypperDriver)");
+            Arc::new(ZypperDriver)
+        } else if ApkDriver.is_available() {
+            log::info!("Detected package manager: APK (ApkDriver)");
+            Arc::new(ApkDriver)
         } else {
             log::warn!("No known package manager binary found, falling back to AptDriver default");
             Arc::new(AptDriver)
