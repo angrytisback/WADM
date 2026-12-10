@@ -95,6 +95,18 @@ pub enum JobTaskPayload {
         plugin_id: String,
         manager: Arc<crate::plugins::PluginManager>,
     },
+    DnsPlanOp {
+        dns: Arc<crate::dns::service::DnsService>,
+        plan_id: String,
+        op: DnsOp,
+        overwrite: Vec<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DnsOp {
+    Apply,
+    Revert,
 }
 
 pub struct JobTask {
@@ -447,6 +459,31 @@ impl JobManager {
                             &manager,
                         )
                         .await
+                    }
+                    JobTaskPayload::DnsPlanOp {
+                        dns,
+                        plan_id,
+                        op,
+                        overwrite,
+                    } => {
+                        let jid = job_id.clone();
+                        let jdb = db_clone.clone();
+                        let tx = tx_log.clone();
+                        let log = move |line: &str| {
+                            let _ = jdb.append_log(&jid, line);
+                            let _ = tx.send(JobLogEvent {
+                                job_id: jid.clone(),
+                                event_type: "log".to_string(),
+                                line: line.to_string(),
+                                status: "running".to_string(),
+                                progress: 50,
+                                timestamp: Utc::now().to_rfc3339(),
+                            });
+                        };
+                        match op {
+                            DnsOp::Apply => dns.run_apply(&plan_id, &overwrite, &log).await,
+                            DnsOp::Revert => dns.run_revert(&plan_id, &log).await,
+                        }
                     }
                     JobTaskPayload::PluginUninstall { plugin_id, manager } => {
                         crate::plugins::installer::uninstall_plugin(

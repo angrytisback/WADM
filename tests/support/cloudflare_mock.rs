@@ -48,6 +48,8 @@ struct State {
     records: Vec<(String, Value)>,
     next_id: u32,
     failures: VecDeque<(u16, Option<String>)>,
+    write_failures: Vec<(usize, u16)>,
+    writes_seen: usize,
     requests: Vec<RecordedRequest>,
 }
 
@@ -116,6 +118,11 @@ impl CloudflareMock {
             .push_back((status, Some(message.to_string())));
     }
 
+    /// The `n`-th write (POST/PUT/DELETE, counted from 1) fails with `status`.
+    pub fn fail_write_number(&self, n: usize, status: u16) {
+        self.state.lock().unwrap().write_failures.push((n, status));
+    }
+
     pub fn requests(&self) -> Vec<RecordedRequest> {
         self.state.lock().unwrap().requests.clone()
     }
@@ -163,6 +170,14 @@ async fn handle(state: Arc<Mutex<State>>, req: Request<Body>) -> Response {
 
     if auth.as_deref() != Some(&format!("Bearer {}", s.config.token)) {
         return error_response(401, "Invalid API token");
+    }
+    if method != "GET" {
+        s.writes_seen += 1;
+        let n = s.writes_seen;
+        if let Some(pos) = s.write_failures.iter().position(|(at, _)| *at == n) {
+            let (_, status) = s.write_failures.remove(pos);
+            return error_response(status, "injected write failure");
+        }
     }
 
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();

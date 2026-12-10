@@ -2,8 +2,9 @@
 
 use crate::audit::AuditLogger;
 use crate::auth::RequireAdmin;
-use crate::dns::service::{DnsService, CLOUDFLARE};
+use crate::dns::service::{DnsService, PlanRequest, CLOUDFLARE};
 use crate::dns::DnsError;
+use crate::jobs::{DnsOp, JobManager, JobTaskPayload};
 use actix_web::{web, HttpResponse};
 use serde::Deserialize;
 use serde_json::json;
@@ -43,6 +44,10 @@ pub fn error_response(err: &DnsError) -> HttpResponse {
         DnsError::Invalid(_) => (
             HttpResponse::BadRequest(),
             "Check the value you entered and try again.".to_string(),
+        ),
+        DnsError::Conflict(_) => (
+            HttpResponse::Conflict(),
+            "Wait for the running operation to finish, then try again.".to_string(),
         ),
     };
     builder.json(json!({ "error": err.to_string(), "fix": fix }))
@@ -158,4 +163,120 @@ pub async fn list_records(
         Ok(records) => HttpResponse::Ok().json(records),
         Err(e) => error_response(&e),
     }
+}
+
+pub async fn create_plan(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    body: web::Json<PlanRequest>,
+) -> HttpResponse {
+    if !dns.is_connected() {
+        return not_connected();
+    }
+    match dns.create_plan(&admin.0.username, &body).await {
+        Ok(plan) => HttpResponse::Ok().json(plan),
+        Err(e) => error_response(&e),
+    }
+}
+
+pub async fn get_plan(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    id: web::Path<String>,
+) -> HttpResponse {
+    match dns.get_plan(&admin.0.username, &id) {
+        Ok(plan) => HttpResponse::Ok().json(plan),
+        Err(e) => error_response(&e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct ApplyRequest {
+    #[serde(default)]
+    overwrite: Vec<u32>,
+}
+
+async fn enqueue_plan_op(
+    admin: &RequireAdmin,
+    dns: &web::Data<Arc<DnsService>>,
+    jobs: &web::Data<Arc<JobManager>>,
+    audit: &web::Data<Arc<AuditLogger>>,
+    plan_id: &str,
+    op: DnsOp,
+    overwrite: Vec<u32>,
+) -> HttpResponse {
+    let user = &admin.0;
+    let (begin, job_type, action) = match op {
+        DnsOp::Apply => (
+            dns.begin_apply(&user.username, plan_id),
+            "dns_apply_plan",
+            "DNS_PLAN_APPLY",
+        ),
+        DnsOp::Revert => (
+            dns.begin_revert(&user.username, plan_id),
+            "dns_revert_plan",
+            "DNS_PLAN_REVERT",
+        ),
+    };
+    let prior = match begin {
+        Ok(prior) => prior,
+        Err(e) => return error_response(&e),
+    };
+    let payload = JobTaskPayload::DnsPlanOp {
+        dns: dns.get_ref().clone(),
+        plan_id: plan_id.to_string(),
+        op,
+        overwrite,
+    };
+    match jobs.enqueue_job(job_type, payload).await {
+        Ok(job_id) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                action,
+                Some(plan_id),
+                &user.client_ip,
+                "SUCCESS",
+                Some(&format!("Queued job {job_id}")),
+            );
+            HttpResponse::Ok().json(json!({ "job_id": job_id }))
+        }
+        Err(e) => {
+            dns.abort_operation(plan_id, prior);
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                action,
+                Some(plan_id),
+                &user.client_ip,
+                "FAILURE",
+                Some(&e),
+            );
+            HttpResponse::InternalServerError().json(
+                json!({ "error": "Could not queue the job", "fix": "Try again in a moment." }),
+            )
+        }
+    }
+}
+
+pub async fn apply_plan(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    jobs: web::Data<Arc<JobManager>>,
+    audit: web::Data<Arc<AuditLogger>>,
+    id: web::Path<String>,
+    body: Option<web::Json<ApplyRequest>>,
+) -> HttpResponse {
+    let overwrite = body.map(|b| b.into_inner().overwrite).unwrap_or_default();
+    enqueue_plan_op(&admin, &dns, &jobs, &audit, &id, DnsOp::Apply, overwrite).await
+}
+
+pub async fn revert_plan(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    jobs: web::Data<Arc<JobManager>>,
+    audit: web::Data<Arc<AuditLogger>>,
+    id: web::Path<String>,
+) -> HttpResponse {
+    enqueue_plan_op(&admin, &dns, &jobs, &audit, &id, DnsOp::Revert, Vec::new()).await
 }

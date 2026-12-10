@@ -233,6 +233,10 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .route(web::put().to(dns::connect_cloudflare))
             .route(web::delete().to(dns::disconnect_cloudflare)),
     );
+    cfg.service(web::resource("/dns/plans").route(web::post().to(dns::create_plan)));
+    cfg.service(web::resource("/dns/plans/{id}").route(web::get().to(dns::get_plan)));
+    cfg.service(web::resource("/dns/plans/{id}/apply").route(web::post().to(dns::apply_plan)));
+    cfg.service(web::resource("/dns/plans/{id}/revert").route(web::post().to(dns::revert_plan)));
     cfg.service(web::resource("/dns/zones").route(web::get().to(dns::list_zones)));
     cfg.service(web::resource("/dns/zones/{id}/records").route(web::get().to(dns::list_records)));
     cfg.service(web::resource("/ssl/config").route(web::get().to(ssl::get_ssl_config)));

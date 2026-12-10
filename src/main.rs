@@ -143,6 +143,7 @@ async fn main() -> std::io::Result<()> {
     let audit_logger = std::sync::Arc::new(
         audit::AuditLogger::new(db_path.clone()).expect("Failed to initialize Audit database"),
     );
+    dns_service.attach_audit(audit_logger.clone());
     let audit_logger_data = web::Data::new(audit_logger);
 
     let cluster_db = std::sync::Arc::new(

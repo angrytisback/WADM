@@ -5,6 +5,7 @@ pub mod cloudflare;
 pub mod credentials;
 pub mod db;
 pub mod planner;
+pub mod plans;
 pub mod service;
 pub mod wizards;
 
@@ -85,6 +86,8 @@ pub enum DnsError {
     RateLimited,
     Upstream(String),
     Invalid(String),
+    /// The request is valid but clashes with the current state (e.g. already running).
+    Conflict(String),
 }
 
 impl std::fmt::Display for DnsError {
@@ -96,6 +99,7 @@ impl std::fmt::Display for DnsError {
             Self::RateLimited => write!(f, "The DNS provider is rate limiting requests"),
             Self::Upstream(msg) => write!(f, "DNS provider error: {msg}"),
             Self::Invalid(msg) => write!(f, "Invalid DNS input: {msg}"),
+            Self::Conflict(msg) => write!(f, "{msg}"),
         }
     }
 }
