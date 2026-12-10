@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod db;
 pub mod planner;
 pub mod service;
+pub mod wizards;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
