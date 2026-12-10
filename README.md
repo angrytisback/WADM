@@ -79,6 +79,7 @@ flowchart TD
 | Inbound Ports Required for Agents   | 0 (Outbound tunnel only)        | Requires SSH/Port  | Requires Port      |
 | Background Job Runner               | SQLite WAL + SSE Streaming      | None               | Background Cron    |
 | Native TLS & Let's Encrypt          | Built-in Rustls + Instant-ACME  | Requires Proxy     | OpenSSL scripts    |
+| One-click DNS & DNS-01 certificates | Cloudflare, preview + revert    | None               | None               |
 | Multi-User RBAC & Audit Trail       | Built-in (Viewer/Op/Admin)      | PAM / OS users     | Webmin ACLs        |
 | Cross-Compilation Targets           | x86_64, aarch64                 | Distro packages    | Architecture indep |
 | Typical Idle Memory                 | < 40 MB                         | ~80 MB             | ~60 MB             |

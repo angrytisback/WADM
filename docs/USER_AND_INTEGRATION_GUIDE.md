@@ -99,6 +99,8 @@ All variables below are read directly by the WADM and Korgan binaries. Values sh
 | `WADM_ACME_STAGING` | `false` | Use the ACME staging directory (for testing without rate limits). |
 | `WADM_ACME_DIRECTORY_URL` | *(unset)* | Override the ACME directory endpoint (e.g. for a private CA or Pebble). |
 | `WADM_ACME_CA_FILE` | *(unset)* | Path to a CA bundle used to verify the ACME directory server's TLS certificate. |
+| `WADM_CLOUDFLARE_API_BASE` | *(unset)* | **Test only.** Redirects Cloudflare API calls (one-click DNS, DNS-01) to a mock server. Read once at start-up. |
+| `WADM_DOH_BASE` | *(unset)* | **Test only.** DNS-over-HTTPS endpoint for the DNS verification checklist (default `https://cloudflare-dns.com/dns-query`). |
 | `WADM_AGENT_TOKEN` | *(unset)* | Bearer token used by `--agent` mode to authenticate to the hub. |
 | `WADM_HUB_URL` | *(unset)* | Hub URL used by `--agent` mode. Equivalent to `--hub-url`. |
 | `WADM_NODE_NAME` | hostname | Node name reported to the hub by `--agent` mode. Equivalent to `--name`. |
@@ -183,11 +185,22 @@ WADM terminates TLS at its own listener or behind a reverse proxy.
 - **Custom certificate** — upload a certificate chain and private key. The key is stored under `WADM_DATA_DIR` with restricted permissions.
 - **Let's Encrypt ACME** — enable ACME with `WADM_PUBLIC_URL` set to the public HTTPS hostname. Use `WADM_ACME_STAGING=true` while validating DNS and routing, then switch to production. `WADM_ACME_DIRECTORY_URL` and `WADM_ACME_CA_FILE` support private or test ACME servers. When issuing behind a proxy, ensure port 80 is reachable for HTTP-01 challenges or configure DNS-01 as appropriate.
 
+- **DNS-01 and wildcard certificates** — once Cloudflare is connected (see §4.7), the Let's Encrypt form offers *Use Cloudflare to validate (no open port 80 needed)*; *Advanced → Wildcard certificate* issues `*.example.com` (DNS-01 is mandatory for wildcards). WADM creates a temporary `_acme-challenge` TXT record and removes it afterwards. A wildcard certificate does not cover the bare domain. Renewals reuse the challenge type that worked.
+
 After changing any TLS setting, **enable HTTPS explicitly in the settings panel and restart the service** (`sudo systemctl restart wadm` or `docker compose restart wadm`) so the new listener configuration takes effect.
 
 ### 4.6 App Store
 
-The App Store installs applications as native services or Docker containers. The bundled catalog includes a **Mailserver** and **Webmail** entry; both use the `{{DOMAIN}}` placeholder, which is substituted with the domain you supply at install time (for example `mail.example.com`). Review generated DNS records after installation and set SPF, DKIM, and DMARC before sending production mail.
+The App Store installs applications as native services or Docker containers. The bundled catalog includes a **Mailserver** and **Webmail** entry; both use the `{{DOMAIN}}` placeholder, which is substituted with the domain you supply at install time (for example `mail.example.com`). After installing the Mailserver, WADM offers *Set up DNS automatically* (needs Cloudflare, §4.7); otherwise review the records yourself and set SPF, DKIM, and DMARC before sending production mail. The Mailserver install needs a dotted mail domain (for example `mail.example.com`). Existing installs can adopt the pinned image and the persisted config volume with `POST /api/apps/mailserver/update-stack`.
+
+### 4.7 One-click DNS (Cloudflare)
+
+1. Create a Cloudflare API token with **Zone → Zone → Read** and **Zone → DNS → Edit** for the zones you want WADM to manage, then paste it on the **DNS** page (Admin only). The token is stored encrypted (`.wadm_dns_key`) and is never shown again.
+2. Press *Set up DNS* next to the panel hostname (SSL page) or after a Mailserver install. WADM shows a **preview**: records it will create, records that are already correct, and records that conflict. Nothing is written until you press *Apply*; a conflicting record is only replaced if you tick it.
+3. Applying runs as a background job. Press *Revert* to remove what that plan created (records it only updated are restored to their previous values).
+4. The verification checklist shows whether each record is visible publicly. Some items stay manual: **reverse DNS (PTR)** is configured at your hosting provider, and **outbound port 25** may be blocked by it.
+
+Only public IPv4/IPv6 addresses are ever published; behind NAT, pass or configure the public address. Records are created unproxied and carry the comment `managed by wadm`.
 
 ### 4.7 Reverse Proxy Routing
 

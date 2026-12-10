@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **One-click DNS (Cloudflare):** connect Cloudflare once with an API token (DNS page, Admin only), then preview and apply DNS records for the panel hostname and for the Mailserver app (MX, SPF, DKIM, DMARC, autoconfig, autodiscover, SRV). Plans are stored on the server, shown as a preview, applied and reverted as background jobs, and never overwrite a differing record unless that item is ticked. A verification checklist (DNS-over-HTTPS) follows each plan. See [ADR-0008](docs/adr/0008-dns-core-and-provider-credentials.md).
+- **App Store:** after installing the Mailserver, WADM offers to create its DNS records. The Mailserver install now asks for a mail domain, pins `docker-mailserver` to `13.3.1`, persists its config volume (for DKIM keys) and `POST /api/apps/mailserver/update-stack` upgrades existing installs.
+- **Let's Encrypt DNS-01 and wildcard certificates:** `POST /api/ssl/letsencrypt` accepts `challenge: "dns-01"`; `*.example.com` needs it. The validation TXT record is created through the connected provider and always removed. Renewals repeat the stored challenge type. Existing certificates keep `http-01`.
+- Test-only overrides `WADM_CLOUDFLARE_API_BASE` and `WADM_DOH_BASE`.
+
 ### Security
 - **File API:** the denylist now covers OpenSSH host private keys, Let's Encrypt and WireGuard keys, `~/.aws/credentials`, `~/.docker/config.json`, `~/.kube/config`, `~/.gnupg`, `~/.config/gcloud`, `.netrc`/`.git-credentials`/`.pgpass`/`.npmrc`/`.pypirc` and shell/DB history files, for reads and writes by every role.
 - **`WADM_FILE_ROOTS`:** optional confinement of Operators to a set of directories (symlinks resolved, Admins exempt, fails closed on an unusable value).

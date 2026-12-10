@@ -43,6 +43,7 @@ wadm/
 │   ├── auth/                       # UserDatabase (SQLite), Argon2id, RBAC, extract_client_ip, startup purge
 │   ├── audit/                      # SQLite WAL audit logger
 │   ├── cluster/                    # Reverse WebSocket cluster hub & agent tunnel
+│   ├── dns/                        # Provider-independent DNS core: planner, wizards, stored plans, Cloudflare provider, verification
 │   ├── drivers/                    # OS trait abstractions (APT/DNF/Pacman, systemd, UFW, memory, network)
 │   ├── plugins/                    # Out-of-process UDS JSON-RPC 2.0 plugin host & store
 │   ├── proxy/                      # Embedded asset server + reverse proxy
@@ -52,7 +53,7 @@ wadm/
 │   ├── korgan_bridge.rs            # 42-route bridge, cookies, EdDSA, RFC 9457 integration tests
 │   ├── korgan_cli.rs               # CLI lifecycle & concurrency integration tests
 │   ├── security_hardening.rs       # C1–C5, B2, B3, B11 HTTP security integration tests
-│   └── e2e_korgan/                 # 4-tier opaque-box E2E suite (232 tests)
+│   └── e2e_korgan/                 # 4-tier opaque-box E2E suite (236 tests)
 └── web/                            # React 19 / TypeScript / Vite 7 SPA
 ```
 
@@ -103,4 +104,4 @@ All changes must pass before local commit:
 1. `SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings`
 2. `SQLX_OFFLINE=true cargo test --workspace --all-targets` (includes `korgan` unit/integration tests, `wadm` lib + `characterization_tests`, `korgan_admin_api`, `korgan_bridge`, `korgan_cli`, `security_hardening`)
 3. `cd web && npm run lint && npm run build`
-4. Full 4-tier E2E suite (`tests/e2e_korgan/run_e2e.sh`, 232 tests) on architectural/bridge/UI changes
+4. Full 4-tier E2E suite (`tests/e2e_korgan/run_e2e.sh`, 236 tests) on architectural/bridge/UI changes
