@@ -5,6 +5,7 @@ pub mod apps;
 pub mod audit;
 pub mod auth;
 pub mod cluster;
+pub mod dns;
 pub mod drivers;
 pub mod jobs;
 pub mod korgan;

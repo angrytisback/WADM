@@ -57,6 +57,7 @@ bytes = "1"
 http = "1"
 tower = { version = "0.5", features = ["util"] }
 clap = { version = "4.6.7", features = ["derive"] }
+idna = "1"
 
 [dev-dependencies]
 actix-http = "3"

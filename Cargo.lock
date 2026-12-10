@@ -5650,6 +5650,7 @@ dependencies = [
  "futures-util",
  "hex",
  "http 1.5.0",
+ "idna",
  "instant-acme",
  "jsonwebtoken",
  "korgan",
