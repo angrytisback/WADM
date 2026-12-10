@@ -1,0 +1,6 @@
+# Link checker configuration (`just links`, or `lychee './**/*.md'`).
+no_progress = true
+max_concurrency = 8
+timeout = 20
+max_retries = 1
+exclude_path = ["web/node_modules", "target", "fuzz/target", "dist", ".agent", ".agents"]

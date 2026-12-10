@@ -19,6 +19,9 @@ doc:
 test:
     SQLX_OFFLINE=true cargo test --workspace --locked
 
+links:
+    lychee './**/*.md'
+
 audit:
     cargo audit && cargo deny check
 
