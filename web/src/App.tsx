@@ -38,6 +38,7 @@ const Logs = lazy(() => import('./components/Logs'));
 const AuditLogs = lazy(() => import('./components/AuditLogs'));
 const UserManagement = lazy(() => import('./components/UserManagement'));
 const SSLManagement = lazy(() => import('./components/SSLManagement'));
+const DnsManagement = lazy(() => import('./components/DnsManagement'));
 const AppStore = lazy(() => import('./components/AppStore').then(m => ({ default: m.AppStore })));
 const FileExplorer = lazy(() => import('./components/FileExplorer').then(m => ({ default: m.FileExplorer })));
 const GpuMonitor = lazy(() => import('./components/GpuMonitor'));
@@ -56,7 +57,7 @@ import {
   FaCog, FaSignOutAlt, FaBars, FaTimes, FaExclamationTriangle,
   FaListUl, FaLayerGroup, FaStore, FaFolderOpen, FaPuzzlePiece, FaPlug,
   FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip,
-  FaUserShield
+  FaUserShield, FaCloud
 } from 'react-icons/fa';
 
 function getTabFromHash(): string {
@@ -246,6 +247,7 @@ function MainContent() {
               case 'logs': return (canOperate() || isAdmin()) ? <Logs /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               case 'audit': return (canOperate() || isAdmin()) ? <AuditLogs /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               case 'users': return isAdmin() ? <UserManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
+              case 'dns': return isAdmin() ? <DnsManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'ssl': return isAdmin() ? <SSLManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
@@ -460,6 +462,7 @@ function MainContent() {
     { id: 'logs', label: 'Logs', icon: FaListUl, operatorOnly: true },
     { id: 'audit', label: 'Audit Logs', icon: FaHistory, operatorOnly: true },
     { id: 'users', label: 'Users', icon: FaUsers, adminOnly: true },
+    { id: 'dns', label: 'DNS', icon: FaCloud, adminOnly: true },
     { id: 'ssl', label: 'SSL / TLS', icon: FaLock, adminOnly: true },
     { id: 'plugins', label: 'Plugins', icon: FaPuzzlePiece, privileged: true },
     { id: 'settings', label: 'Settings', icon: FaCog },
@@ -519,7 +522,7 @@ function MainContent() {
           {NAV_ITEMS.filter(i => ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'appstore', 'files'].includes(i.id)).map(item => renderNavItem(item))}
           
           <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>TOOLS</div>
-          {NAV_ITEMS.filter(i => ['terminal', 'logs', 'audit', 'users', 'ssl', 'settings'].includes(i.id)).map(item => renderNavItem(item))}
+          {NAV_ITEMS.filter(i => ['terminal', 'logs', 'audit', 'users', 'dns', 'ssl', 'settings'].includes(i.id)).map(item => renderNavItem(item))}
 
           <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>KORGAN IAM</div>
           {NAV_ITEMS.filter(i => ['iam-overview', 'korgan-users'].includes(i.id)).map(item => renderNavItem(item))}
