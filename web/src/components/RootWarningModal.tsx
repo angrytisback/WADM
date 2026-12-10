@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef, useId } from 'react';
 import { FaShieldAlt, FaExclamationTriangle } from 'react-icons/fa';
 
 interface RootWarningModalProps {
@@ -11,74 +11,90 @@ export function RootWarningModal({ isRoot, hasSudo }: RootWarningModalProps) {
         const dismissed = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('root_warning_dismissed') : 'true';
         return !isRoot && dismissed !== 'true';
     });
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const titleId = useId();
 
     const handleDismiss = () => {
         sessionStorage.setItem('root_warning_dismissed', 'true');
         setIsOpen(false);
     };
 
+    useEffect(() => {
+        const dlg = dialogRef.current;
+        if (!dlg) return;
+        if (!isRoot && isOpen && !dlg.open) {
+            dlg.showModal();
+        } else if ((isRoot || !isOpen) && dlg.open) {
+            dlg.close();
+        }
+    }, [isRoot, isOpen]);
+
     if (isRoot || !isOpen) return null;
 
     return (
-        <div style={{
-            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.8)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 3000,
-            backdropFilter: 'blur(8px)'
-        }}>
-            <div className="glass-panel" style={{ width: '450px', maxWidth: '90%', padding: '2.5rem', textAlign: 'center', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
-                <div style={{ 
-                    fontSize: '4rem', 
-                    color: '#fbbf24', 
-                    marginBottom: '1.5rem',
-                    animation: 'pulse-warning 2s infinite'
-                }}>
-                    <FaShieldAlt />
-                </div>
-                
-                <h2 style={{ marginTop: 0, color: '#fbbf24', fontSize: '1.8rem' }}>Insufficient Privileges</h2>
-                <p style={{ color: 'var(--text-secondary)', lineHeight: '1.6', marginBottom: '2rem' }}>
-                    WADM is currently running without <strong>root</strong> privileges. 
-                    Many features like service management, package installation, and firewall configuration may not function correctly.
-                </p>
-
-                {!hasSudo && (
-                    <div style={{ 
-                        background: 'rgba(239, 68, 68, 0.1)', 
-                        border: '1px solid rgba(239, 68, 68, 0.2)',
-                        padding: '1rem',
-                        borderRadius: '12px',
-                        marginBottom: '2rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '1rem',
-                        textAlign: 'left'
-                    }}>
-                        <FaExclamationTriangle style={{ color: '#f87171', fontSize: '1.5rem', flexShrink: 0 }} />
-                        <span style={{ fontSize: '0.9rem', color: '#f87171' }}>
-                            Sudo access was also not detected for the current user.
-                        </span>
-                    </div>
-                )}
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    <button className="btn-primary" onClick={handleDismiss} style={{ background: '#fbbf24', color: '#000', fontWeight: 700 }}>
-                        I Understand
-                    </button>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        To run as root, restart the application using <code>sudo</code>.
-                    </p>
-                </div>
+        <dialog
+            ref={dialogRef}
+            className="korgan-modal"
+            aria-labelledby={titleId}
+            onCancel={(e) => {
+                e.preventDefault();
+                handleDismiss();
+            }}
+            onClick={(e) => {
+                if (e.target === dialogRef.current) handleDismiss();
+            }}
+            style={{
+                width: 'min(92vw, 440px)',
+                padding: '2rem',
+                textAlign: 'center',
+                border: '1px solid rgba(217, 181, 116, 0.3)',
+            }}
+        >
+            <div style={{ fontSize: '3rem', color: 'var(--warning)', marginBottom: '1rem' }}>
+                <FaShieldAlt aria-hidden="true" />
             </div>
-            
-            <style>{`
-                @keyframes pulse-warning {
-                    0% { transform: scale(1); opacity: 1; }
-                    50% { transform: scale(1.05); opacity: 0.8; }
-                    100% { transform: scale(1); opacity: 1; }
-                }
-            `}</style>
-        </div>
+
+            <h2 id={titleId} style={{ marginTop: 0, color: 'var(--warning)', fontSize: '1.35rem', marginBottom: '0.75rem' }}>
+                Insufficient Privileges
+            </h2>
+            <p style={{ color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: '1.5rem', fontSize: '0.92rem' }}>
+                WADM is currently running without <strong>root</strong> privileges.
+                Many features like service management, package installation, and firewall configuration may not function correctly.
+            </p>
+
+            {!hasSudo && (
+                <div style={{
+                    background: 'rgba(217, 130, 130, 0.1)',
+                    border: '1px solid rgba(217, 130, 130, 0.25)',
+                    padding: '0.9rem 1rem',
+                    borderRadius: '10px',
+                    marginBottom: '1.5rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.85rem',
+                    textAlign: 'left',
+                }}>
+                    <FaExclamationTriangle style={{ color: 'var(--danger)', fontSize: '1.25rem', flexShrink: 0 }} aria-hidden="true" />
+                    <span style={{ fontSize: '0.86rem', color: 'var(--danger)' }}>
+                        Sudo access was also not detected for the current user.
+                    </span>
+                </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <button
+                    type="button"
+                    autoFocus
+                    className="btn-primary"
+                    onClick={handleDismiss}
+                    style={{ background: 'var(--warning)', borderColor: 'var(--warning)', color: '#111827', fontWeight: 600 }}
+                >
+                    I Understand
+                </button>
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0 }}>
+                    To run as root, restart the application using <code>sudo</code>.
+                </p>
+            </div>
+        </dialog>
     );
 }

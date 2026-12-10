@@ -19,16 +19,16 @@ import { isWebAuthnSupported } from '../../utils/webauthn';
 import ProblemAlert from './ProblemAlert';
 
 const STATUS_BADGE_STYLES: Record<string, { background: string; color: string }> = {
-    active: { background: 'rgba(34, 197, 94, 0.2)', color: '#22c55e' },
-    suspended: { background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' },
-    unverified: { background: 'rgba(245, 158, 11, 0.2)', color: '#fbbf24' },
+    active: { background: 'rgba(34, 197, 94, 0.2)', color: 'var(--success)' },
+    suspended: { background: 'rgba(239, 68, 68, 0.2)', color: 'var(--danger)' },
+    unverified: { background: 'rgba(245, 158, 11, 0.2)', color: 'var(--warning)' },
     pending_deletion: { background: 'rgba(249, 115, 22, 0.2)', color: '#fb923c' },
     deactivated: { background: 'rgba(148, 163, 184, 0.18)', color: '#94a3b8' },
 };
 
 const ROLE_BADGE_STYLES: Record<string, { background: string; color: string }> = {
     superadmin: { background: 'rgba(168, 85, 247, 0.2)', color: '#c084fc' },
-    admin: { background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8' },
+    admin: { background: 'rgba(56, 189, 248, 0.2)', color: 'var(--accent-color)' },
     user: { background: 'rgba(148, 163, 184, 0.12)', color: '#94a3b8' },
 };
 
@@ -102,9 +102,9 @@ function BanUserDialog({
                     style={{
                         margin: 0,
                         fontSize: '1.2rem',
-                        color: '#ef4444',
+                        color: 'var(--danger)',
                         background: 'none',
-                        WebkitTextFillColor: '#ef4444',
+                        WebkitTextFillColor: 'var(--danger)',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
@@ -379,12 +379,9 @@ export const KorganUsersAdmin: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%' }}>
             {/* Header section */}
             <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                <div>
-                    <h2 style={{ fontSize: '1.4rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                        <FaUsers style={{ color: 'var(--accent-color, #38bdf8)' }} aria-hidden="true" />
-                        <span>Korgan IAM Users</span>
-                    </h2>
-                    <p style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.85rem', margin: '0.25rem 0 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+                    <FaUsers style={{ color: 'var(--accent-color)', fontSize: '1.15rem', flexShrink: 0 }} aria-hidden="true" />
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', margin: 0 }}>
                         Enterprise identity management, user status, account unlocking, and access revocation.
                     </p>
                 </div>
@@ -481,14 +478,14 @@ export const KorganUsersAdmin: React.FC = () => {
                     className="glass-panel"
                     style={{
                         padding: '0.9rem 1rem',
-                        borderLeft: '4px solid #22c55e',
+                        borderLeft: '4px solid var(--success)',
                         background: 'rgba(34, 197, 94, 0.1)',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.75rem',
                     }}
                 >
-                    <FaCheckCircle style={{ color: '#22c55e', flexShrink: 0 }} aria-hidden="true" />
+                    <FaCheckCircle style={{ color: 'var(--success)', flexShrink: 0 }} aria-hidden="true" />
                     <span style={{ fontSize: '0.9rem', color: '#86efac' }}>{successMessage}</span>
                 </div>
             )}
@@ -505,7 +502,7 @@ export const KorganUsersAdmin: React.FC = () => {
                 >
                     <div>
                         <h3 style={{ margin: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <FaSignInAlt style={{ color: 'var(--accent-color, #38bdf8)' }} aria-hidden="true" />
+                            <FaSignInAlt style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
                             <span>Korgan Admin Session Required</span>
                         </h3>
                         <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary, #94a3b8)' }}>
@@ -696,13 +693,13 @@ export const KorganUsersAdmin: React.FC = () => {
                                             <td style={{ padding: '0.75rem 1rem' }}>
                                                 <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
                                                     {u.email_verified && (
-                                                        <span title="Email Verified" aria-label="Email Verified" style={{ color: '#22c55e', display: 'inline-flex', alignItems: 'center' }}>
+                                                        <span title="Email Verified" aria-label="Email Verified" style={{ color: 'var(--success)', display: 'inline-flex', alignItems: 'center' }}>
                                                             <FaCheckCircle aria-hidden="true" />
                                                             <span className="visually-hidden">Email Verified</span>
                                                         </span>
                                                     )}
                                                     {u.mfa_enabled && (
-                                                        <span title="MFA Enabled" aria-label="MFA Enabled" style={{ color: '#38bdf8', display: 'inline-flex', alignItems: 'center' }}>
+                                                        <span title="MFA Enabled" aria-label="MFA Enabled" style={{ color: 'var(--accent-color)', display: 'inline-flex', alignItems: 'center' }}>
                                                             <FaShieldAlt aria-hidden="true" />
                                                             <span className="visually-hidden">MFA Enabled</span>
                                                         </span>
@@ -735,7 +732,7 @@ export const KorganUsersAdmin: React.FC = () => {
                                                             aria-label={`Unban user ${u.email}`}
                                                             onClick={() => void handleUnban(u)}
                                                             disabled={isActionInProgress}
-                                                            style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', borderRadius: '6px', color: '#22c55e' }}
+                                                            style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', borderRadius: '6px', color: 'var(--success)' }}
                                                         >
                                                             Unban
                                                         </button>
@@ -750,7 +747,7 @@ export const KorganUsersAdmin: React.FC = () => {
                                                                 setBanTarget(u);
                                                             }}
                                                             disabled={isActionInProgress}
-                                                            style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', borderRadius: '6px', color: '#ef4444' }}
+                                                            style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', borderRadius: '6px', color: 'var(--danger)' }}
                                                         >
                                                             <FaBan aria-hidden="true" /> Ban
                                                         </button>

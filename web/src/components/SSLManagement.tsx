@@ -223,12 +223,9 @@ export default function SSLManagement() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', maxWidth: '1000px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-                <div>
-                    <h1 style={{ fontSize: '1.8rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <FaShieldAlt style={{ color: 'var(--accent-color, #38bdf8)' }} />
-                        SSL / TLS Management
-                    </h1>
-                    <p style={{ color: 'var(--text-secondary)', margin: '0.4rem 0 0 0', fontSize: '0.9rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <FaShieldAlt style={{ color: 'var(--accent-color)', fontSize: '1.15rem', flexShrink: 0 }} />
+                    <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>
                         Direct Rustls TLS termination and automated Let&apos;s Encrypt ACME engine without external reverse proxies.
                     </p>
                 </div>
@@ -249,8 +246,8 @@ export default function SSLManagement() {
                         <div style={{
                             width: '48px', height: '48px', borderRadius: '12px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            background: isSslActive ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                            color: isSslActive ? '#10b981' : '#ef4444',
+                            background: isSslActive ? 'rgba(124, 196, 160, 0.14)' : 'rgba(217, 130, 130, 0.14)',
+                            color: isSslActive ? 'var(--success)' : 'var(--danger)',
                             fontSize: '1.5rem'
                         }}>
                             {isSslActive ? <FaLock /> : <FaExclamationTriangle />}
@@ -263,7 +260,7 @@ export default function SSLManagement() {
                                 <span style={{
                                     fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.6rem', borderRadius: '20px',
                                     background: isSslActive ? 'rgba(16, 185, 129, 0.2)' : 'rgba(148, 163, 184, 0.2)',
-                                    color: isSslActive ? '#10b981' : '#94a3b8',
+                                    color: isSslActive ? 'var(--success)' : '#94a3b8',
                                     border: isSslActive ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(148, 163, 184, 0.3)'
                                 }}>
                                     {config?.mode === 'lets_encrypt' ? "Let's Encrypt" : config?.mode === 'self_signed' ? 'Self-Signed' : config?.mode === 'custom_cert' ? 'Custom Certificate' : 'Disabled'}
@@ -292,7 +289,7 @@ export default function SSLManagement() {
                                 </div>
                                 <div style={{
                                     fontWeight: 600, fontSize: '0.95rem',
-                                    color: sslData?.is_expired ? '#ef4444' : (sslData?.days_left ?? 100) < 30 ? '#f59e0b' : '#10b981'
+                                    color: sslData?.is_expired ? 'var(--danger)' : (sslData?.days_left ?? 100) < 30 ? 'var(--warning)' : 'var(--success)'
                                 }}>
                                     {sslData?.is_expired
                                         ? 'Expired'
@@ -319,7 +316,7 @@ export default function SSLManagement() {
                             onClick={() => handleToggleSsl(!config?.enabled, config?.force_https || false)}
                             disabled={!certExists || actionLoading || !isAdmin()}
                             style={{
-                                background: config?.enabled ? '#10b981' : '#374151',
+                                background: config?.enabled ? 'var(--success)' : '#374151',
                                 color: 'white', border: 'none', padding: '0.4rem 0.9rem',
                                 borderRadius: '8px', cursor: (!certExists || actionLoading || !isAdmin()) ? 'not-allowed' : 'pointer',
                                 fontWeight: 600, fontSize: '0.85rem'
@@ -341,7 +338,7 @@ export default function SSLManagement() {
                             onClick={() => handleToggleSsl(config?.enabled || false, !config?.force_https)}
                             disabled={!config?.enabled || actionLoading || !isAdmin()}
                             style={{
-                                background: config?.force_https ? '#38bdf8' : '#374151',
+                                background: config?.force_https ? 'var(--accent-color)' : '#374151',
                                 color: 'white', border: 'none', padding: '0.4rem 0.9rem',
                                 borderRadius: '8px', cursor: (!config?.enabled || actionLoading || !isAdmin()) ? 'not-allowed' : 'pointer',
                                 fontWeight: 600, fontSize: '0.85rem'
@@ -389,7 +386,7 @@ export default function SSLManagement() {
                             style={{
                                 display: 'flex', alignItems: 'center', gap: '0.5rem',
                                 padding: '0.6rem 1.2rem', borderRadius: '10px', border: '1px solid var(--border-color)',
-                                background: activeTab === tab.id ? 'var(--accent-color, #38bdf8)' : 'rgba(255,255,255,0.05)',
+                                background: activeTab === tab.id ? 'var(--accent-solid)' : 'rgba(255,255,255,0.05)',
                                 color: activeTab === tab.id ? '#0f172a' : 'white',
                                 fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s',
                                 fontSize: '0.9rem'
@@ -404,13 +401,13 @@ export default function SSLManagement() {
                 {activeTab === 'lets_encrypt' && (
                     <form onSubmit={handleRequestLetsEncrypt} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                         <div style={{ background: 'rgba(56, 189, 248, 0.08)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(56, 189, 248, 0.2)', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                            <FaInfoCircle style={{ color: '#38bdf8', marginTop: '0.2rem', flexShrink: 0 }} />
+                            <FaInfoCircle style={{ color: 'var(--accent-color)', marginTop: '0.2rem', flexShrink: 0 }} />
                             <div style={{ fontSize: '0.85rem', lineHeight: 1.5 }}>
                                 <strong>HTTP-01 Challenge Requirements:</strong> Let&apos;s Encrypt will verify ownership by sending an HTTP request to <code>http://&lt;domain&gt;/.well-known/acme-challenge/*</code> on port 80. Ensure your domain&apos;s DNS A-record points to this server&apos;s public IP address before issuing.
                             </div>
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', width: '100%' }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem' }}>
                                     Domain / Hostname
@@ -517,7 +514,7 @@ export default function SSLManagement() {
                 {activeTab === 'self_signed' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                         <div style={{ background: 'rgba(245, 158, 11, 0.08)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(245, 158, 11, 0.2)', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                            <FaExclamationTriangle style={{ color: '#f59e0b', marginTop: '0.2rem', flexShrink: 0 }} />
+                            <FaExclamationTriangle style={{ color: 'var(--warning)', marginTop: '0.2rem', flexShrink: 0 }} />
                             <div style={{ fontSize: '0.85rem', lineHeight: 1.5 }}>
                                 <strong>Browser Notice:</strong> Self-signed certificates provide end-to-end TLS encryption with Rustls, but web browsers will display an initial security warning (e.g. &quot;Your connection is not private&quot;) until the certificate is trusted in the OS or browser keystore.
                             </div>
@@ -553,7 +550,7 @@ export default function SSLManagement() {
 
             {/* Network & Port Architecture Info */}
             <div className="glass-panel" style={{ padding: '1.5rem', borderRadius: '16px', display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
-                <FaServer style={{ fontSize: '1.4rem', color: 'var(--accent-color, #38bdf8)', marginTop: '0.2rem', flexShrink: 0 }} />
+                <FaServer style={{ fontSize: '1.4rem', color: 'var(--accent-color)', marginTop: '0.2rem', flexShrink: 0 }} />
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                     <div style={{ fontWeight: 600, color: 'white', marginBottom: '0.25rem' }}>Standalone Architecture Notice</div>
                     When SSL is enabled, WADM binds pure Rust TLS directly on <code>0.0.0.0:{config?.https_port || 8168}</code> using <code>rustls 0.20</code>. When <strong>Force HTTPS</strong> is active, an auxiliary HTTP listener runs on port <code>80</code> to answer Let&apos;s Encrypt HTTP-01 challenges and 301-redirect all other web requests to HTTPS. If port 80 is occupied or restricted, panel traffic remains safely accessible on the HTTPS port.

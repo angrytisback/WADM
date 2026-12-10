@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { useToast } from '../context/ToastContext';
 import { useSystem } from '../context/SystemContext';
 import { useAuth } from '../context/AuthContext';
@@ -26,6 +26,18 @@ export default function Services() {
     const [viewingLogs, setViewingLogs] = useState<string | null>(null);
     const [actionState, setActionState] = useState<{ name: string, action: string } | null>(null);
     const { addToast } = useToast();
+    const logsDialogRef = useRef<HTMLDialogElement>(null);
+    const logsTitleId = useId();
+
+    useEffect(() => {
+        const dlg = logsDialogRef.current;
+        if (!dlg) return;
+        if (viewingLogs && !dlg.open) {
+            dlg.showModal();
+        } else if (!viewingLogs && dlg.open) {
+            dlg.close();
+        }
+    }, [viewingLogs]);
 
     const fetchServices = useCallback(async () => {
         try {
@@ -196,32 +208,37 @@ export default function Services() {
 
             {/* Log Viewer Modal */}
             {viewingLogs && (
-                <div style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(0,0,0,0.8)',
-                    backdropFilter: 'blur(5px)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    padding: '2rem',
-                    zIndex: 100
-                }}>
-                    <div className="glass-panel" style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '0', overflow: 'hidden' }}>
-                        <header style={{ padding: '1rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <h3 style={{ margin: 0 }}>Logs: {viewingLogs}</h3>
-                            <div style={{ display: 'flex', gap: '1rem' }}>
-                                <button onClick={() => fetchLogs(viewingLogs)} className="btn-sm">Refresh</button>
-                                <button onClick={() => setViewingLogs(null)} className="btn-sm error">Close</button>
-                            </div>
-                        </header>
-                        <div style={{ flex: 1, overflow: 'auto', padding: '1rem', fontFamily: 'monospace', fontSize: '0.85rem', whiteSpace: 'pre-wrap', color: '#ccc' }}>
-                            {logs}
+                <dialog
+                    ref={logsDialogRef}
+                    className="korgan-modal"
+                    aria-labelledby={logsTitleId}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        setViewingLogs(null);
+                    }}
+                    onClick={(e) => {
+                        if (e.target === logsDialogRef.current) setViewingLogs(null);
+                    }}
+                    style={{
+                        width: 'min(92vw, 900px)',
+                        height: 'min(84vh, 640px)',
+                        padding: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden',
+                    }}
+                >
+                    <header style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface-2)' }}>
+                        <h3 id={logsTitleId} style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-primary)' }}>Logs: {viewingLogs}</h3>
+                        <div style={{ display: 'flex', gap: '0.6rem' }}>
+                            <button type="button" onClick={() => fetchLogs(viewingLogs)} className="btn-secondary" style={{ padding: '0.35rem 0.8rem', fontSize: '0.82rem' }}>Refresh</button>
+                            <button type="button" autoFocus onClick={() => setViewingLogs(null)} className="btn-secondary" style={{ padding: '0.35rem 0.8rem', fontSize: '0.82rem' }}>Close</button>
                         </div>
+                    </header>
+                    <div style={{ flex: 1, overflow: 'auto', padding: '1rem 1.25rem', fontFamily: 'monospace', fontSize: '0.84rem', whiteSpace: 'pre-wrap', color: 'var(--text-primary)', background: 'var(--bg-dark)' }}>
+                        {logs || 'No log output.'}
                     </div>
-                </div>
+                </dialog>
             )}
         </div>
     );

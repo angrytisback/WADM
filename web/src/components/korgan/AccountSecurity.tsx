@@ -17,6 +17,7 @@ import {
 import * as korganApi from '../../api/korgan';
 import { StepUpCancelledError } from '../../api/korgan';
 import { useKorganAuth } from '../../context/KorganAuthContext';
+import { useModal } from '../../context/ModalContext';
 import type {
     PasskeyItemResponse,
     SessionResponse,
@@ -31,6 +32,7 @@ import {
 import ProblemAlert from './ProblemAlert';
 
 export default function AccountSecurity() {
+    const { confirm } = useModal();
     const {
         user,
         pendingDeletion,
@@ -393,6 +395,14 @@ export default function AccountSecurity() {
     };
 
     const handleScheduleDeletion = async () => {
+        const ok = await confirm({
+            title: 'Schedule Account Deletion',
+            message: 'Your account will be scheduled for permanent deletion after a 30-day grace period. You can cancel deletion during this window. Are you sure?',
+            type: 'danger',
+            confirmText: 'Schedule Deletion',
+        });
+        if (!ok) return;
+
         setPrivacyBusy(true);
         setPrivacyError(null);
         setStatusBanner(null);

@@ -132,8 +132,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             const detail = (event as CustomEvent<{ developer_mode?: boolean }>).detail;
             if (detail?.developer_mode) {
                 failedAttemptsRef.current = 0;
-                setStatus((prev) => (prev === 'forbidden' || prev === 'failed' ? 'idle' : prev));
+                if (wsRef.current && wsRef.current.readyState !== WebSocket.OPEN && wsRef.current.readyState !== WebSocket.CONNECTING) {
+                    wsRef.current = null;
+                }
+                setStatus((prev) => (prev === 'forbidden' || prev === 'failed' || prev === 'disconnected' ? 'idle' : prev));
                 if (xtermRef.current) xtermRef.current.clear();
+            } else if (detail?.developer_mode === false) {
+                if (wsRef.current) {
+                    wsRef.current.close();
+                    wsRef.current = null;
+                }
+                setStatus('forbidden');
             }
         };
         window.addEventListener('wadm:config-changed', onConfigChanged);
@@ -152,7 +161,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
             theme: {
                 background: '#0f172a',
                 foreground: '#f8fafc',
-                cursor: '#38bdf8',
+                cursor: '#7aa2c4',
             },
             fontFamily: '"JetBrains Mono", monospace',
             fontSize: 14,

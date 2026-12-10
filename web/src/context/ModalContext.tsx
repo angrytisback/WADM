@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, type ReactNode, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useId, useRef, type ReactNode, useCallback } from 'react';
 
 interface ModalOptions {
     title?: string;
@@ -26,6 +26,8 @@ export function useModal() {
 export function ModalProvider({ children }: { children: ReactNode }) {
     const [config, setConfig] = useState<ModalOptions | null>(null);
     const [resolver, setResolver] = useState<((value: boolean) => void) | null>(null);
+    const dialogRef = useRef<HTMLDialogElement | null>(null);
+    const titleId = useId();
 
     const confirm = useCallback((options: ModalOptions) => {
         setConfig(options);
@@ -34,90 +36,102 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         });
     }, []);
 
-    const handleConfirm = () => {
+    const handleConfirm = useCallback(() => {
         resolver?.(true);
         setConfig(null);
         setResolver(null);
-    };
+    }, [resolver]);
 
-    const handleCancel = () => {
+    const handleCancel = useCallback(() => {
         resolver?.(false);
         setConfig(null);
         setResolver(null);
-    };
+    }, [resolver]);
+
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        if (config) {
+            if (!dialog.open) {
+                dialog.showModal();
+            }
+        } else if (dialog.open) {
+            dialog.close();
+        }
+    }, [config]);
+
+    const isDestructive = config?.type === 'danger' || config?.type === 'warning';
 
     return (
         <ModalContext.Provider value={{ confirm }}>
             {children}
             {config && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(0, 0, 0, 0.7)',
-                    backdropFilter: 'blur(8px)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 9999,
-                    animation: 'fadeIn 0.2s ease-out'
-                }}>
-                    <div className="glass-panel" style={{
-                        width: '400px',
-                        maxWidth: '90%',
+                <dialog
+                    ref={dialogRef}
+                    className="korgan-modal glass-panel"
+                    aria-labelledby={titleId}
+                    {...({ closedby: 'closerequest' } as Record<string, string>)}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        handleCancel();
+                    }}
+                    style={{
+                        maxWidth: '420px',
                         padding: '2rem',
                         textAlign: 'center',
-                        boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
-                        border: `1px solid ${config.type === 'danger' ? 'rgba(239, 68, 68, 0.3)' : 'var(--glass-border)'}`,
-                        animation: 'scaleUp 0.2s cubic-bezier(0.34, 1.56, 0.64, 1)'
-                    }}>
-                        <h3 style={{ 
-                            marginTop: 0, 
+                        border: `1px solid ${config.type === 'danger' ? 'rgba(239, 68, 68, 0.35)' : 'var(--glass-border)'}`,
+                    }}
+                >
+                    <h1
+                        id={titleId}
+                        style={{
+                            marginTop: 0,
                             marginBottom: '1rem',
-                            color: config.type === 'danger' ? '#f87171' : 'var(--text-primary)'
-                        }}>
-                            {config.title || 'Are you sure?'}
-                        </h3>
-                        <p style={{ 
-                            color: 'var(--text-secondary)', 
+                            fontSize: '1.25rem',
+                            background: 'none',
+                            WebkitTextFillColor: config.type === 'danger' ? 'var(--danger)' : 'var(--text-primary)',
+                            color: config.type === 'danger' ? 'var(--danger)' : 'var(--text-primary)',
+                        }}
+                    >
+                        {config.title || 'Are you sure?'}
+                    </h1>
+                    <p
+                        style={{
+                            color: 'var(--text-secondary)',
                             lineHeight: '1.6',
-                            marginBottom: '2rem' 
-                        }}>
-                            {config.message}
-                        </p>
-                        
-                        <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-                            <button className="btn-secondary" onClick={handleCancel} style={{ flex: 1 }}>
-                                {config.cancelText || 'Cancel'}
-                            </button>
-                            <button 
-                                className={config.type === 'danger' ? 'btn-primary danger' : 'btn-primary'} 
-                                onClick={handleConfirm}
-                                style={{ 
-                                    flex: 1,
-                                    background: config.type === 'danger' ? '#ef4444' : 'var(--accent-color)',
-                                    borderColor: config.type === 'danger' ? '#ef4444' : 'var(--accent-color)',
-                                    color: config.type === 'danger' ? 'white' : 'var(--bg-color)'
-                                }}
-                            >
-                                {config.confirmText || 'Confirm'}
-                            </button>
-                        </div>
+                            marginBottom: '2rem',
+                        }}
+                    >
+                        {config.message}
+                    </p>
+
+                    <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            autoFocus={isDestructive}
+                            onClick={handleCancel}
+                            style={{ flex: 1 }}
+                        >
+                            {config.cancelText || 'Cancel'}
+                        </button>
+                        <button
+                            type="button"
+                            className={config.type === 'danger' ? 'btn-primary danger' : 'btn-primary'}
+                            autoFocus={!isDestructive}
+                            onClick={handleConfirm}
+                            style={{
+                                flex: 1,
+                                background: config.type === 'danger' ? 'var(--danger-solid)' : 'var(--accent-solid)',
+                                borderColor: config.type === 'danger' ? 'var(--danger-solid)' : 'var(--accent-solid)',
+                                color: '#f8fafc',
+                                textShadow: 'none',
+                            }}
+                        >
+                            {config.confirmText || 'Confirm'}
+                        </button>
                     </div>
-                    
-                    <style>{`
-                        @keyframes fadeIn {
-                            from { opacity: 0; }
-                            to { opacity: 1; }
-                        }
-                        @keyframes scaleUp {
-                            from { transform: scale(0.9); opacity: 0; }
-                            to { transform: scale(1); opacity: 1; }
-                        }
-                    `}</style>
-                </div>
+                </dialog>
             )}
         </ModalContext.Provider>
     );

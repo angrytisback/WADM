@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { 
   FaFolder, FaFile, FaChevronRight, FaUpload, FaDownload, 
   FaTrash, FaEdit, FaFolderPlus, FaArrowUp, FaSave, FaTimes, FaSpinner,
   FaFileMedical
 } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
+import { useModal } from '../context/ModalContext';
 import { useAuth } from '../context/AuthContext';
 
 interface FileInfo {
@@ -23,8 +24,24 @@ export const FileExplorer: React.FC = () => {
   const [editingFile, setEditingFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const createDialogRef = useRef<HTMLDialogElement>(null);
+  const createTitleId = useId();
+  const [createTarget, setCreateTarget] = useState<{ isDir: boolean } | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [creatingItem, setCreatingItem] = useState(false);
   const { addToast } = useToast();
+  const { confirm } = useModal();
   const { canOperate, isAdmin } = useAuth();
+
+  useEffect(() => {
+    const dlg = createDialogRef.current;
+    if (!dlg) return;
+    if (createTarget && !dlg.open) {
+      dlg.showModal();
+    } else if (!createTarget && dlg.open) {
+      dlg.close();
+    }
+  }, [createTarget]);
 
   const fetchFiles = useCallback(async (path: string) => {
     setLoading(true);
@@ -57,30 +74,48 @@ export const FileExplorer: React.FC = () => {
     fetchFiles(newPath);
   };
 
-  const handleCreate = async (isDir: boolean) => {
-    const name = window.prompt(`Enter ${isDir ? 'directory' : 'file'} name:`);
+  const handleCreate = (isDir: boolean) => {
+    setCreateName('');
+    setCreateTarget({ isDir });
+  };
+
+  const submitCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createTarget) return;
+    const name = createName.trim();
     if (!name) return;
-    
-    const targetPath = currentPath.endsWith('/') 
-      ? `${currentPath}${name}` 
+
+    const targetPath = currentPath.endsWith('/')
+      ? `${currentPath}${name}`
       : `${currentPath}/${name}`;
-      
+
+    setCreatingItem(true);
     try {
       const res = await fetch('/api/files/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: targetPath, is_dir: isDir })
+        body: JSON.stringify({ path: targetPath, is_dir: createTarget.isDir })
       });
       if (!res.ok) throw new Error(await res.text());
-      addToast(`${isDir ? 'Directory' : 'File'} created successfully`, 'success');
+      addToast(`${createTarget.isDir ? 'Directory' : 'File'} created successfully`, 'success');
+      setCreateTarget(null);
+      setCreateName('');
       fetchFiles(currentPath);
     } catch {
-      addToast(`Failed to create ${isDir ? 'directory' : 'file'}`, 'error');
+      addToast(`Failed to create ${createTarget.isDir ? 'directory' : 'file'}`, 'error');
+    } finally {
+      setCreatingItem(false);
     }
   };
 
   const handleDelete = async (file: FileInfo) => {
-    if (!window.confirm(`Are you sure you want to delete ${file.name}?`)) return;
+    const ok = await confirm({
+      title: `Delete ${file.is_dir ? 'Directory' : 'File'}`,
+      message: `Are you sure you want to delete "${file.name}"? This action cannot be undone.`,
+      confirmText: 'Delete',
+      type: 'danger',
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/files/delete?path=${encodeURIComponent(file.path)}`, {
         method: 'DELETE'
@@ -246,18 +281,15 @@ export const FileExplorer: React.FC = () => {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', padding: '0 1rem' }} className="fade-in">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', minWidth: 0 }} className="fade-in">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>File Explorer</h2>
-          <div style={{ marginTop: '0.5rem' }}>{getBreadcrumbs()}</div>
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button onClick={() => handleCreate(true)} disabled={!canOperate()} className="btn" style={{ background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 0.8rem', opacity: !canOperate() ? 0.5 : 1 }} title={!canOperate() ? "Operator role required to create directory" : "New Directory"}>
+        <div>{getBreadcrumbs()}</div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button onClick={() => handleCreate(true)} disabled={!canOperate()} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem', opacity: !canOperate() ? 0.5 : 1 }} title={!canOperate() ? "Operator role required to create directory" : "New Directory"}>
             <FaFolderPlus />
             <span>New Folder</span>
           </button>
-          <button onClick={() => handleCreate(false)} disabled={!canOperate()} className="btn" style={{ background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 0.8rem', opacity: !canOperate() ? 0.5 : 1 }} title={!canOperate() ? "Operator role required to create file" : "New File"}>
+          <button onClick={() => handleCreate(false)} disabled={!canOperate()} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem', opacity: !canOperate() ? 0.5 : 1 }} title={!canOperate() ? "Operator role required to create file" : "New File"}>
             <FaFileMedical />
             <span>New File</span>
           </button>
@@ -269,8 +301,8 @@ export const FileExplorer: React.FC = () => {
         </div>
       </div>
 
-      <div className="glass-panel" style={{ overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
+      <div className="glass-panel" style={{ overflow: 'hidden', minWidth: 0 }}>
+        <div className="table-wrapper">
           <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, textAlign: 'left' }}>
             <thead>
               <tr style={{ background: 'rgba(255,255,255,0.02)' }}>
@@ -301,7 +333,7 @@ export const FileExplorer: React.FC = () => {
                     onClick={() => file.is_dir ? navigateTo(file.path) : handleEdit(file)}
                   >
                     {file.is_dir ? (
-                      <FaFolder style={{ color: '#38bdf8', fontSize: '1.2rem' }} />
+                      <FaFolder style={{ color: 'var(--accent-color)', fontSize: '1.2rem' }} />
                     ) : (
                       <FaFile style={{ color: '#94a3b8', fontSize: '1.1rem' }} />
                     )}
@@ -370,6 +402,59 @@ export const FileExplorer: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {createTarget && (
+        <dialog
+          ref={createDialogRef}
+          className="korgan-modal"
+          aria-labelledby={createTitleId}
+          onCancel={(e) => {
+            e.preventDefault();
+            if (!creatingItem) setCreateTarget(null);
+          }}
+          onClick={(e) => {
+            if (e.target === createDialogRef.current && !creatingItem) {
+              setCreateTarget(null);
+            }
+          }}
+          style={{ width: 'min(92vw, 420px)', padding: '1.5rem' }}
+        >
+          <h3 id={createTitleId} style={{ margin: '0 0 0.75rem 0', fontSize: '1.1rem', color: 'var(--text-primary)' }}>
+            New {createTarget.isDir ? 'Folder' : 'File'}
+          </h3>
+          <p style={{ margin: '0 0 1rem 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+            Target directory: <code>{currentPath}</code>
+          </p>
+          <form onSubmit={submitCreate} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <input
+              type="text"
+              autoFocus
+              required
+              value={createName}
+              onChange={(e) => setCreateName(e.target.value)}
+              placeholder={createTarget.isDir ? 'folder-name' : 'filename.txt'}
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setCreateTarget(null)}
+                disabled={creatingItem}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={creatingItem || !createName.trim()}
+              >
+                {creatingItem ? 'Creating...' : 'Create'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
     </div>
   );
 };

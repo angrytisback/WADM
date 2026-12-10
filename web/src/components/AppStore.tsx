@@ -1,5 +1,5 @@
 import AppIcon from './AppIcon';
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useId } from 'react';
 import {
   FaPlay,
   FaSpinner,
@@ -18,6 +18,7 @@ import {
 import { useToast } from '../context/ToastContext';
 import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
+import { useModal } from '../context/ModalContext';
 import type { AppTemplate, AppInstallRequest } from '../types';
 
 interface AppStatus {
@@ -48,6 +49,31 @@ export const AppStore: React.FC = () => {
   const [accessMode, setAccessMode] = useState<'path' | 'subdomain'>('path');
   const [customDomain, setCustomDomain] = useState('');
   const [allowExposedPorts, setAllowExposedPorts] = useState(false);
+  const { confirm } = useModal();
+  const installDialogRef = useRef<HTMLDialogElement>(null);
+  const credsDialogRef = useRef<HTMLDialogElement>(null);
+  const installTitleId = useId();
+  const credsTitleId = useId();
+
+  useEffect(() => {
+    const dlg = installDialogRef.current;
+    if (!dlg) return;
+    if (installModalApp && !dlg.open) {
+      dlg.showModal();
+    } else if (!installModalApp && dlg.open) {
+      dlg.close();
+    }
+  }, [installModalApp]);
+
+  useEffect(() => {
+    const dlg = credsDialogRef.current;
+    if (!dlg) return;
+    if (activeCreds && !dlg.open) {
+      dlg.showModal();
+    } else if (!activeCreds && dlg.open) {
+      dlg.close();
+    }
+  }, [activeCreds]);
 
   const { addToast } = useToast();
   const { trackJob } = useJobs();
@@ -152,12 +178,13 @@ export const AppStore: React.FC = () => {
   };
 
   const uninstallApp = async (id: string, name: string) => {
-    if (
-      !window.confirm(
-        `Are you sure you want to uninstall and remove ${name}? This will stop and remove its containers and reverse proxy routes.`
-      )
-    )
-      return;
+    const confirmed = await confirm({
+      title: `Uninstall ${name}`,
+      message: `Are you sure you want to uninstall and remove ${name}? This will stop and remove its containers and reverse proxy routes.`,
+      confirmText: 'Uninstall',
+      type: 'danger',
+    });
+    if (!confirmed) return;
 
     setInstalling((prev) => ({ ...prev, [id]: true }));
     try {
@@ -166,11 +193,13 @@ export const AppStore: React.FC = () => {
       });
       if (!res.ok && res.status === 500) {
         // Container teardown failed; the server kept the files. Offer a forced removal.
-        if (
-          window.confirm(
-            `Containers of ${name} could not be stopped, so the app was kept. Remove its files anyway? Running containers may be left behind.`
-          )
-        ) {
+        const forceConfirmed = await confirm({
+          title: `Force Remove ${name}`,
+          message: `Containers of ${name} could not be stopped, so the app was kept. Remove its files anyway? Running containers may be left behind.`,
+          confirmText: 'Force Remove',
+          type: 'danger',
+        });
+        if (forceConfirmed) {
           res = await fetch(`/api/apps/${id}/uninstall?force=true`, {
             method: 'POST',
           });
@@ -221,28 +250,26 @@ export const AppStore: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', padding: '0 1rem' }} className="fade-in">
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>App Store</h2>
-          <span style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'rgba(16, 185, 129, 0.15)',
-            border: '1px solid rgba(16, 185, 129, 0.4)',
-            color: '#10b981',
-            padding: '2px 10px',
-            borderRadius: '16px',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-          }}>
-            <FaShieldAlt style={{ fontSize: '0.7rem' }} /> Zero External Port Exposure
-          </span>
-        </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginTop: '0.35rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }} className="fade-in">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', margin: 0 }}>
           1-Click isolated applications routed strictly through WADM&apos;s internal reverse proxy. Web services never bind to external ports; firewall rules require explicit consent.
         </p>
+        <span style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '0.35rem',
+          background: 'rgba(124, 196, 160, 0.12)',
+          border: '1px solid rgba(124, 196, 160, 0.28)',
+          color: 'var(--success)',
+          padding: '3px 10px',
+          borderRadius: '16px',
+          fontSize: '0.75rem',
+          fontWeight: 600,
+          whiteSpace: 'nowrap',
+        }}>
+          <FaShieldAlt style={{ fontSize: '0.7rem' }} /> Zero External Port Exposure
+        </span>
       </div>
 
       {loading ? (
@@ -278,8 +305,8 @@ export const AppStore: React.FC = () => {
                       top: '12px',
                       right: '12px',
                       background: 'rgba(16, 185, 129, 0.2)',
-                      color: '#10b981',
-                      border: '1px solid #10b981',
+                      color: 'var(--success)',
+                      border: '1px solid var(--success)',
                       padding: '2px 8px',
                       borderRadius: '12px',
                       fontSize: '0.75rem',
@@ -305,7 +332,7 @@ export const AppStore: React.FC = () => {
                         alignItems: 'center',
                         gap: '0.3rem',
                         fontSize: '0.7rem',
-                        color: '#34d399',
+                        color: 'var(--success)',
                         background: 'rgba(52, 211, 153, 0.1)',
                         border: '1px solid rgba(52, 211, 153, 0.3)',
                         borderRadius: '6px',
@@ -326,7 +353,7 @@ export const AppStore: React.FC = () => {
                           alignItems: 'center',
                           gap: '0.3rem',
                           fontSize: '0.7rem',
-                          color: '#fbbf24',
+                          color: 'var(--warning)',
                           background: 'rgba(251, 191, 36, 0.12)',
                           border: '1px solid rgba(251, 191, 36, 0.35)',
                           borderRadius: '6px',
@@ -446,60 +473,52 @@ export const AppStore: React.FC = () => {
 
       {/* Install & Network Consent Modal */}
       {installModalApp && (
-        <div
+        <dialog
+          ref={installDialogRef}
+          className="korgan-modal"
+          aria-labelledby={installTitleId}
+          onCancel={(e) => {
+            e.preventDefault();
+            setInstallModalApp(null);
+          }}
+          onClick={(e) => {
+            if (e.target === installDialogRef.current) setInstallModalApp(null);
+          }}
           style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
+            width: 'min(92vw, 560px)',
+            maxHeight: '88vh',
+            padding: '1.65rem',
+            overflowY: 'auto',
           }}
         >
+          {/* Modal Header */}
           <div
-            className="glass-panel"
             style={{
-              background: '#0f172a',
-              border: '1px solid var(--glass-border)',
-              borderRadius: '16px',
-              width: '100%',
-              maxWidth: '560px',
-              padding: '1.75rem',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1.25rem',
+              borderBottom: '1px solid var(--glass-border)',
+              paddingBottom: '0.75rem',
             }}
           >
-            {/* Modal Header */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '1.25rem',
-                borderBottom: '1px solid rgba(255,255,255,0.1)',
-                paddingBottom: '0.75rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <AppIcon icon={installModalApp.icon} name={installModalApp.name} size={36} />
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#f8fafc' }}>
-                    Deploy {installModalApp.name}
-                  </h3>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                    Container Deployment &amp; Network Routing
-                  </span>
-                </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <AppIcon icon={installModalApp.icon} name={installModalApp.name} size={36} />
+              <div>
+                <h3 id={installTitleId} style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>
+                  Deploy {installModalApp.name}
+                </h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  Container Deployment &amp; Network Routing
+                </span>
               </div>
-              <button
-                onClick={() => setInstallModalApp(null)}
-                style={{
-                  background: 'transparent',
+            </div>
+            <button
+              type="button"
+              onClick={() => setInstallModalApp(null)}
+              aria-label="Close"
+              style={{
+                background: 'transparent',
                   border: 'none',
                   color: 'var(--text-secondary)',
                   cursor: 'pointer',
@@ -514,7 +533,7 @@ export const AppStore: React.FC = () => {
             {installModalApp.ports.internal_web_port && (
               <div style={{ marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                  <FaShieldAlt style={{ color: '#34d399' }} />
+                  <FaShieldAlt style={{ color: 'var(--success)' }} />
                   <span style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     Reverse Proxy Access Mode
                   </span>
@@ -629,7 +648,7 @@ export const AppStore: React.FC = () => {
                   marginBottom: '1.5rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f87171', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--danger)', marginBottom: '0.5rem' }}>
                   <FaExclamationTriangle style={{ fontSize: '1rem' }} />
                   <strong style={{ fontSize: '0.9rem' }}>External Port Authorization Required</strong>
                 </div>
@@ -695,12 +714,13 @@ export const AppStore: React.FC = () => {
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleConfirmInstall}
                 disabled={
                   (installModalApp.ports.exposed_network_ports.length > 0 && !allowExposedPorts) ||
                   (accessMode === 'subdomain' && !customDomain.trim())
                 }
-                className="btn primary"
+                className="btn-primary"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -717,151 +737,144 @@ export const AppStore: React.FC = () => {
                 <span>Confirm &amp; Deploy</span>
               </button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
 
       {/* Credentials Modal */}
       {activeCreds && (
-        <div
+        <dialog
+          ref={credsDialogRef}
+          className="korgan-modal"
+          aria-labelledby={credsTitleId}
+          onCancel={(e) => {
+            e.preventDefault();
+            setActiveCreds(null);
+          }}
+          onClick={(e) => {
+            if (e.target === credsDialogRef.current) setActiveCreds(null);
+          }}
           style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.7)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
+            width: 'min(92vw, 520px)',
+            maxHeight: '88vh',
+            padding: '1.5rem',
+            overflowY: 'auto',
           }}
         >
           <div
-            className="glass-panel"
             style={{
-              background: '#0f172a',
-              border: '1px solid var(--glass-border)',
-              borderRadius: '12px',
-              width: '100%',
-              maxWidth: '520px',
-              padding: '1.5rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1rem',
+              borderBottom: '1px solid var(--glass-border)',
+              paddingBottom: '0.75rem',
             }}
           >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <FaKey style={{ color: 'var(--accent-color)' }} />
+              <h3 id={credsTitleId} style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-primary)' }}>
+                {activeCreds.appName} - Credentials &amp; Routing
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveCreds(null)}
+              aria-label="Close"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-secondary)',
+                cursor: 'pointer',
+                fontSize: '1.1rem',
+              }}
+            >
+              <FaTimes />
+            </button>
+          </div>
+
+          {activeCreds.accessUrl && (
             <div
               style={{
                 display: 'flex',
-                justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: '1rem',
-                borderBottom: '1px solid rgba(255,255,255,0.1)',
-                paddingBottom: '0.75rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <FaKey style={{ color: 'var(--accent-color)' }} />
-                <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#f8fafc' }}>
-                  {activeCreds.appName} - Credentials &amp; Routing
-                </h3>
-              </div>
-              <button
-                onClick={() => setActiveCreds(null)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-secondary)',
-                  cursor: 'pointer',
-                  fontSize: '1.1rem',
-                }}
-              >
-                <FaTimes />
-              </button>
-            </div>
-
-            {activeCreds.accessUrl && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  background: 'rgba(56, 189, 248, 0.1)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
-                  borderRadius: '8px',
-                  padding: '0.65rem 0.85rem',
-                  marginBottom: '1rem',
-                  fontSize: '0.85rem',
-                }}
-              >
-                <div>
-                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', display: 'block' }}>
-                    Reverse Proxy URL
-                  </span>
-                  <a
-                    href={activeCreds.accessUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none' }}
-                  >
-                    {activeCreds.accessUrl}
-                  </a>
-                </div>
-                {activeCreds.internalPort && (
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontFamily: 'monospace',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    127.0.0.1:{activeCreds.internalPort}
-                  </span>
-                )}
-              </div>
-            )}
-
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-              Secure credentials generated by WADM during initial setup. Keep these safe:
-            </p>
-
-            <pre
-              style={{
-                background: '#020617',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
+                justifyContent: 'space-between',
+                background: 'rgba(122, 162, 196, 0.1)',
+                border: '1px solid rgba(122, 162, 196, 0.28)',
                 borderRadius: '8px',
-                padding: '1rem',
-                color: '#38bdf8',
-                fontFamily: 'monospace',
-                fontSize: '0.9rem',
-                overflowX: 'auto',
-                whiteSpace: 'pre-wrap',
-                marginBottom: '1.25rem',
+                padding: '0.65rem 0.85rem',
+                marginBottom: '1rem',
+                fontSize: '0.85rem',
               }}
             >
-              {activeCreds.credentials}
-            </pre>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button
-                onClick={copyToClipboard}
-                className="btn primary"
-                style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem' }}
-              >
-                {copied ? <FaCheck /> : <FaCopy />}
-                <span>{copied ? 'Copied!' : 'Copy to Clipboard'}</span>
-              </button>
-              <button
-                onClick={() => setActiveCreds(null)}
-                className="btn secondary"
-                style={{ padding: '0.5rem 1rem' }}
-              >
-                Close
-              </button>
+              <div>
+                <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', display: 'block' }}>
+                  Reverse Proxy URL
+                </span>
+                <a
+                  href={activeCreds.accessUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--accent-color)', fontWeight: 600, textDecoration: 'none' }}
+                >
+                  {activeCreds.accessUrl}
+                </a>
+              </div>
+              {activeCreds.internalPort && (
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontFamily: 'monospace',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  127.0.0.1:{activeCreds.internalPort}
+                </span>
+              )}
             </div>
+          )}
+
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+            Secure credentials generated by WADM during initial setup. Keep these safe:
+          </p>
+
+          <pre
+            style={{
+              background: 'var(--bg-dark)',
+              border: '1px solid var(--glass-border)',
+              borderRadius: '8px',
+              padding: '1rem',
+              color: 'var(--accent-color)',
+              fontFamily: 'monospace',
+              fontSize: '0.88rem',
+              overflowX: 'auto',
+              whiteSpace: 'pre-wrap',
+              marginBottom: '1.25rem',
+            }}
+          >
+            {activeCreds.credentials}
+          </pre>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={copyToClipboard}
+              className="btn-primary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem' }}
+            >
+              {copied ? <FaCheck /> : <FaCopy />}
+              <span>{copied ? 'Copied!' : 'Copy to Clipboard'}</span>
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setActiveCreds(null)}
+              className="btn-secondary"
+              style={{ padding: '0.5rem 1rem' }}
+            >
+              Close
+            </button>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

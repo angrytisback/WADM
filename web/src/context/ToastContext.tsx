@@ -54,13 +54,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                         key={toast.id}
                         style={{
                             minWidth: '300px',
-                            background: 'rgba(23, 23, 23, 0.95)',
-                            backdropFilter: 'blur(10px)',
+                            background: 'var(--surface-2)',
                             border: '1px solid var(--glass-border)',
-                            borderRadius: '8px',
-                            padding: '1rem',
-                            color: 'white',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                            borderRadius: '10px',
+                            padding: '0.9rem 1rem',
+                            color: 'var(--text-primary)',
+                            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
                             animation: 'slideIn 0.3s ease-out',
                             pointerEvents: 'auto', // Re-enable clicks
                             display: 'flex',

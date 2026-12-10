@@ -126,7 +126,7 @@ export default function Docker() {
     const installDocker = async () => {
         setActionState('installing');
         try {
-            const res = await fetch('/api/dependencies/install', {
+            const res = await fetch('/api/system/dependencies/install', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: 'Docker' }),
@@ -135,8 +135,15 @@ export default function Docker() {
                 addToast("Docker installation started", "success");
                 setTimeout(checkStatus, 10000);
             } else {
-                const err = await res.json();
-                addToast(`Installation failed: ${err}`, "error");
+                const text = await res.text();
+                let msg = text;
+                try {
+                    const parsed = JSON.parse(text);
+                    msg = typeof parsed === 'string' ? parsed : (parsed?.error || parsed?.message || text);
+                } catch {
+                    // keep plain text
+                }
+                addToast(`Installation failed: ${msg || 'Unknown error'}`, "error");
             }
         } catch {
             addToast("Failed to start Docker installation", "error");

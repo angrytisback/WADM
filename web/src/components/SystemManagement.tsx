@@ -337,6 +337,37 @@ const SystemManagement: React.FC = () => {
     }
   };
 
+  const handleDeleteHostEntry = async (entry: HostItem) => {
+    const ok = await confirm({
+      title: 'Delete Host Entry',
+      message: `Remove host mapping "${entry.raw}" from /etc/hosts?`,
+      type: 'danger',
+      confirmText: 'Delete'
+    });
+    if (!ok) return;
+
+    const updatedLines = rawHosts
+      .split('\n')
+      .filter((line) => line.trim() !== entry.raw.trim());
+    const updatedContent = updatedLines.join('\n');
+
+    try {
+      const res = await fetch('/api/system/hosts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: updatedContent })
+      });
+      if (res.ok) {
+        addToast('Host entry removed', 'success');
+        fetchHosts();
+      } else {
+        addToast('Failed to update /etc/hosts', 'error');
+      }
+    } catch {
+      addToast('Failed to delete host mapping', 'error');
+    }
+  };
+
   const handlePowerAction = async (action: string) => {
     if (action === 'reboot') {
       const ok = await confirm({
@@ -503,13 +534,14 @@ const SystemManagement: React.FC = () => {
     try {
       const res = await fetch('/api/system/dns/flush', { method: 'POST' });
       const data = await res.json();
+      const msg = typeof data === 'string' ? data : (data?.error || data?.message || JSON.stringify(data));
       if (res.ok) {
-        addToast(data, 'success');
-        addLog(`DNS: flush`, data, 'success');
+        addToast(msg, 'success');
+        addLog(`DNS: flush`, msg, 'success');
         fetchDnsStats();
       } else {
-        addToast(data, 'error');
-        addLog(`DNS: flush`, data, 'error');
+        addToast(msg, 'error');
+        addLog(`DNS: flush`, msg, 'error');
       }
     } catch (e: unknown) {
       addToast('DNS flush failed', 'error');
@@ -526,15 +558,15 @@ const SystemManagement: React.FC = () => {
   };
 
   return (
-    <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', height: 'calc(100vh - 120px)' }}>
+    <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minHeight: 'calc(100vh - 150px)' }}>
       {/* Top cPanel Navigation Bar */}
       <div style={{
         display: 'flex',
         gap: '0.5rem',
         padding: '0.4rem',
-        background: 'rgba(15, 23, 42, 0.4)',
+        background: 'var(--surface-2)',
         border: '1px solid var(--glass-border)',
-        borderRadius: '12px',
+        borderRadius: '10px',
         flexWrap: 'wrap'
       }}>
         {[
@@ -556,10 +588,10 @@ const SystemManagement: React.FC = () => {
               fontWeight: 600,
               borderRadius: '8px',
               border: 'none',
-              background: activeSubTab === t.id ? 'var(--accent-color, #3b82f6)' : 'transparent',
-              color: activeSubTab === t.id ? '#fff' : 'var(--text-secondary)',
+              background: activeSubTab === t.id ? 'var(--accent-solid)' : 'transparent',
+              color: activeSubTab === t.id ? '#f8fafc' : 'var(--text-secondary)',
               cursor: 'pointer',
-              transition: 'all 0.2s ease'
+              transition: 'background 0.2s ease, color 0.2s ease'
             }}
           >
             <t.icon />
@@ -569,16 +601,13 @@ const SystemManagement: React.FC = () => {
       </div>
 
       {/* Main Content Area based on SubTab */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: activeSubTab === 'power' ? '1fr 350px' : '1fr',
-        gap: '1.5rem',
-        flex: 1,
-        overflow: 'hidden'
-      }}>
+      <div
+        className={activeSubTab === 'power' ? 'system-power-grid' : undefined}
+        style={activeSubTab === 'power' ? undefined : { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '1.5rem', flex: 1 }}
+      >
         {/* SUBTAB 1: POWER & MAINTENANCE */}
         {activeSubTab === 'power' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', overflowY: 'auto', paddingRight: '0.5rem' }} className="no-scrollbar">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', minWidth: 0 }} className="no-scrollbar">
             {/* Power Management */}
             <section>
               <div className="glass-panel" style={{ padding: '1.75rem' }}>
@@ -639,43 +668,45 @@ const SystemManagement: React.FC = () => {
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
                   {/* Instant Controls */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                     <h4 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       Instant Actions
                     </h4>
-                    <button 
+                    <button
+                      type="button"
                       className="btn-primary" 
                       style={{ 
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem',
-                        background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.2) 0%, rgba(251, 191, 36, 0.1) 100%)',
-                        borderColor: 'rgba(251, 191, 36, 0.3)', color: 'var(--warning)',
-                        padding: '1.15rem',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.85rem',
+                        background: 'rgba(217, 181, 116, 0.12)',
+                        borderColor: 'rgba(217, 181, 116, 0.35)', color: 'var(--warning)',
+                        padding: '1rem',
                         cursor: (isPowerActionLoading || !canManage) ? 'not-allowed' : 'pointer'
                       }}
                       onClick={() => handlePowerAction('reboot')}
                       disabled={isPowerActionLoading || !canManage}
                       title={privilegeHint}
                     >
-                      <FaSync className={isPowerActionLoading ? 'animate-spin' : ''} style={{ fontSize: '1.1rem' }} /> 
-                      <span style={{ fontWeight: 800, letterSpacing: '0.05em' }}>REBOOT SYSTEM</span>
+                      <FaSync className={isPowerActionLoading ? 'animate-spin' : ''} style={{ fontSize: '1.05rem' }} /> 
+                      <span style={{ fontWeight: 600, letterSpacing: '0.03em' }}>Reboot System</span>
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       className="btn-primary" 
                       style={{ 
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem',
-                        background: 'linear-gradient(135deg, rgba(248, 113, 113, 0.2) 0%, rgba(248, 113, 113, 0.1) 100%)',
-                        borderColor: 'rgba(248, 113, 113, 0.3)', color: 'var(--danger)',
-                        padding: '1.15rem',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.85rem',
+                        background: 'rgba(217, 130, 130, 0.12)',
+                        borderColor: 'rgba(217, 130, 130, 0.35)', color: 'var(--danger)',
+                        padding: '1rem',
                         cursor: (isPowerActionLoading || !canManage) ? 'not-allowed' : 'pointer'
                       }}
                       onClick={() => handlePowerAction('shutdown')}
                       disabled={isPowerActionLoading || !canManage}
                       title={privilegeHint}
                     >
-                      <FaPowerOff style={{ fontSize: '1.1rem' }} /> 
-                      <span style={{ fontWeight: 800, letterSpacing: '0.05em' }}>SHUTDOWN NOW</span>
+                      <FaPowerOff style={{ fontSize: '1.05rem' }} /> 
+                      <span style={{ fontWeight: 600, letterSpacing: '0.03em' }}>Shutdown Now</span>
                     </button>
                   </div>
 
@@ -724,7 +755,7 @@ const SystemManagement: React.FC = () => {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
-                          SAAT
+                          HOURS
                         </label>
                         <input 
                           type="number" 
@@ -826,9 +857,9 @@ const SystemManagement: React.FC = () => {
                   {[
                     { id: 'memory_flush', label: 'FLUSH RAM', desc: 'Free PageCache & Inodes', icon: FaMemory, color: 'var(--success)' },
                     { id: 'cache_clean', label: 'CLEAN CACHE', desc: 'Package & Journal Caches', icon: FaTrash, color: 'var(--accent-color)' },
-                    { id: 'swap_flush', label: 'FLUSH SWAP', desc: 'Evacuate Swap to RAM', icon: FaExchangeAlt, color: '#a78bfa' },
+                    { id: 'swap_flush', label: 'FLUSH SWAP', desc: 'Evacuate Swap to RAM', icon: FaExchangeAlt, color: 'var(--pastel-lavender)' },
                     { id: 'trim', label: 'SSD TRIM', desc: 'Optimize SSD Blocks', icon: FaBolt, color: 'var(--warning)' },
-                    { id: 'full_clean', label: 'DEEP CLEAN', desc: 'Execute All Protocols', icon: FaBroom, color: '#ec4899' },
+                    { id: 'full_clean', label: 'DEEP CLEAN', desc: 'Execute All Protocols', icon: FaBroom, color: 'var(--accent-color)' },
                   ].map(tool => (
                     <button 
                       key={tool.id}
@@ -906,6 +937,8 @@ const SystemManagement: React.FC = () => {
             display: 'flex', 
             flexDirection: 'column', 
             overflow: 'hidden',
+            minWidth: 0,
+            maxHeight: '720px',
             background: 'rgba(15, 23, 42, 0.4)',
             borderLeft: '1px solid var(--glass-border)'
           }}>
@@ -976,7 +1009,7 @@ const SystemManagement: React.FC = () => {
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button onClick={fetchCronJobs} className="btn" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem' }}>
                   <FaSync className={loadingCron ? 'animate-spin' : ''} />
-                  <span>Yenile</span>
+                  <span>Refresh</span>
                 </button>
                 <button 
                   onClick={() => setShowAddCronModal(true)} 
@@ -1142,7 +1175,7 @@ const SystemManagement: React.FC = () => {
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button onClick={fetchHosts} className="btn" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem' }}>
                   <FaSync className={loadingHosts ? 'animate-spin' : ''} />
-                  <span>Yenile</span>
+                  <span>Refresh</span>
                 </button>
                 <button 
                   onClick={() => setIsEditingRawHosts(!isEditingRawHosts)} 
@@ -1166,7 +1199,7 @@ const SystemManagement: React.FC = () => {
                     type="text" 
                     value={newHostIp} 
                     onChange={e => setNewHostIp(e.target.value)} 
-                    placeholder="127.0.0.1 veya 192.168.1.100" 
+                    placeholder="127.0.0.1 or 192.168.1.100" 
                     className="input-field" 
                     style={{ width: '100%', fontFamily: 'monospace' }}
                   />
@@ -1221,7 +1254,7 @@ const SystemManagement: React.FC = () => {
                     border: '1px solid var(--glass-border)',
                     borderRadius: '8px',
                     padding: '1rem',
-                    color: '#38bdf8',
+                    color: 'var(--accent-color)',
                     fontFamily: 'JetBrains Mono, monospace',
                     fontSize: '0.85rem',
                     outline: 'none',
@@ -1235,9 +1268,10 @@ const SystemManagement: React.FC = () => {
                   <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, textAlign: 'left' }}>
                     <thead>
                       <tr style={{ background: 'rgba(255,255,255,0.02)' }}>
-                        <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: 600, borderBottom: '1px solid var(--glass-border)' }}>IP Adresi</th>
+                        <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: 600, borderBottom: '1px solid var(--glass-border)' }}>IP Address</th>
                         <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: 600, borderBottom: '1px solid var(--glass-border)' }}>Hostnames</th>
                         <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: 600, borderBottom: '1px solid var(--glass-border)' }}>Raw Line</th>
+                        <th style={{ padding: '1rem', color: 'var(--text-secondary)', fontWeight: 600, borderBottom: '1px solid var(--glass-border)', textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1258,11 +1292,23 @@ const SystemManagement: React.FC = () => {
                           <td style={{ padding: '0.85rem 1rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                             {h.raw}
                           </td>
+                          <td style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>
+                            <button
+                              type="button"
+                              className="btn-sm danger"
+                              onClick={() => handleDeleteHostEntry(h)}
+                              disabled={!isAdmin()}
+                              title={!isAdmin() ? 'Admin role required' : 'Delete host entry'}
+                              style={{ opacity: !isAdmin() ? 0.5 : 1 }}
+                            >
+                              <FaTrash />
+                            </button>
+                          </td>
                         </tr>
                       ))}
                       {hostsEntries.length === 0 && !loadingHosts && (
                         <tr>
-                          <td colSpan={3} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                          <td colSpan={4} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                             No host entries found.
                           </td>
                         </tr>
@@ -1289,7 +1335,7 @@ const SystemManagement: React.FC = () => {
               </div>
               <button onClick={fetchDisks} className="btn" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem' }}>
                 <FaSync className={loadingDisks ? 'animate-spin' : ''} />
-                <span>Yenile</span>
+                <span>Refresh</span>
               </button>
             </div>
 
@@ -1350,7 +1396,7 @@ const SystemManagement: React.FC = () => {
                         <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--success)' }}>{formatBytes(d.available_bytes)}</div>
                       </div>
                       <div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Toplam Kapasite</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Total Capacity</div>
                         <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>{formatBytes(d.total_bytes)}</div>
                       </div>
                     </div>

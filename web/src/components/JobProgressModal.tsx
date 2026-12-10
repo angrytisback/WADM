@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
 import type { JobStatus, JobLogEvent } from '../types';
@@ -33,6 +33,18 @@ export function JobProgressModal() {
     const [autoScroll, setAutoScroll] = useState(true);
 
     const logContainerRef = useRef<HTMLDivElement>(null);
+    const jobDialogRef = useRef<HTMLDialogElement>(null);
+    const jobTitleId = useId();
+
+    useEffect(() => {
+        const dlg = jobDialogRef.current;
+        if (!dlg) return;
+        if (activeJobId && isModalOpen && !dlg.open) {
+            dlg.showModal();
+        } else if ((!activeJobId || !isModalOpen) && dlg.open) {
+            dlg.close();
+        }
+    }, [activeJobId, isModalOpen]);
 
     // Reset logs and state when activeJobId changes
     useEffect(() => {
@@ -169,15 +181,14 @@ export function JobProgressModal() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.85rem',
-                        boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
+                        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
                         border: isRunning
-                            ? '1px solid var(--accent-glow)'
+                            ? '1px solid rgba(122, 162, 196, 0.35)'
                             : isSuccess
-                                ? '1px solid rgba(52, 211, 153, 0.4)'
-                                : '1px solid rgba(248, 113, 113, 0.4)',
-                        background: 'rgba(15, 23, 42, 0.85)',
-                        borderRadius: '30px',
-                        backdropFilter: 'blur(12px)'
+                                ? '1px solid rgba(124, 196, 160, 0.35)'
+                                : '1px solid rgba(217, 130, 130, 0.35)',
+                        background: 'var(--surface-2)',
+                        borderRadius: '30px'
                     }}
                 >
                     {isRunning && (
@@ -303,36 +314,27 @@ export function JobProgressModal() {
     };
 
     return (
-        <div
+        <dialog
+            ref={jobDialogRef}
+            className="korgan-modal"
+            aria-labelledby={jobTitleId}
+            onCancel={(e) => {
+                e.preventDefault();
+                closeJobModal();
+            }}
+            onClick={(e) => {
+                if (e.target === jobDialogRef.current) closeJobModal();
+            }}
             style={{
-                position: 'fixed',
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                background: 'rgba(0, 0, 0, 0.75)',
+                width: 'min(92vw, 780px)',
+                height: 'min(88vh, 580px)',
+                padding: '1.5rem',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                zIndex: 2500,
-                backdropFilter: 'blur(8px)',
-                padding: '1.5rem'
+                flexDirection: 'column',
+                position: 'relative',
+                boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6)'
             }}
         >
-            <div
-                className="glass-panel"
-                style={{
-                    width: '780px',
-                    maxWidth: '100%',
-                    height: '580px',
-                    maxHeight: '90vh',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    padding: '1.5rem',
-                    position: 'relative',
-                    boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6)'
-                }}
-            >
                 {/* Modal Header */}
                 <div
                     style={{
@@ -347,7 +349,7 @@ export function JobProgressModal() {
                         <div
                             style={{
                                 padding: '0.5rem',
-                                background: 'rgba(56, 189, 248, 0.15)',
+                                background: 'rgba(122, 162, 196, 0.14)',
                                 borderRadius: '8px',
                                 color: 'var(--accent-color)',
                                 display: 'flex',
@@ -358,7 +360,7 @@ export function JobProgressModal() {
                         </div>
                         <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--text-primary)' }}>
+                                <h3 id={jobTitleId} style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>
                                     {activeJobTitle}
                                 </h3>
                                 {getStatusBadge()}
@@ -422,7 +424,7 @@ export function JobProgressModal() {
                                 ? 'var(--danger)'
                                 : status === 'completed'
                                     ? 'var(--success)'
-                                    : 'linear-gradient(90deg, var(--accent-color), #818cf8)',
+                                    : 'var(--accent-color)',
                             transition: 'width 0.4s ease-in-out'
                         }}
                     />
@@ -466,11 +468,11 @@ export function JobProgressModal() {
                                     color: line.startsWith('---')
                                         ? 'var(--accent-color)'
                                         : line.startsWith('$')
-                                            ? '#38bdf8'
+                                            ? 'var(--accent-color)'
                                             : line.toLowerCase().includes('error') || line.toLowerCase().includes('failed')
-                                                ? '#f87171'
+                                                ? 'var(--danger)'
                                                 : line.toLowerCase().includes('warning')
-                                                    ? '#fbbf24'
+                                                    ? 'var(--warning)'
                                                     : '#e2e8f0'
                                 }}
                             >
@@ -541,6 +543,8 @@ export function JobProgressModal() {
                         </button>
 
                         <button
+                            type="button"
+                            autoFocus
                             className="btn-primary"
                             onClick={clearActiveJob}
                             disabled={isRunning}
@@ -555,7 +559,6 @@ export function JobProgressModal() {
                         </button>
                     </div>
                 </div>
-            </div>
-        </div>
+        </dialog>
     );
 }

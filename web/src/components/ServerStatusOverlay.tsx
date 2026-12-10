@@ -123,8 +123,7 @@ export const ServerStatusOverlay: React.FC = () => {
         position: 'fixed',
         inset: 0,
         zIndex: 99999,
-        background: 'rgba(10, 15, 29, 0.96)',
-        backdropFilter: 'blur(20px)',
+        background: 'rgba(13, 17, 23, 0.95)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -136,51 +135,50 @@ export const ServerStatusOverlay: React.FC = () => {
         <div style={{
           maxWidth: '520px',
           width: '100%',
-          background: 'rgba(23, 32, 54, 0.8)',
-          border: '1px solid rgba(56, 189, 248, 0.25)',
-          borderRadius: '16px',
-          padding: '2.5rem',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 35px rgba(56, 189, 248, 0.15)',
+          background: 'var(--surface-1)',
+          border: '1px solid var(--glass-border)',
+          borderRadius: '14px',
+          padding: '2.25rem',
+          boxShadow: '0 18px 40px rgba(0, 0, 0, 0.55)',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           textAlign: 'center'
         }}>
-          {/* Animated Header Icon */}
+          {/* Header Icon */}
           <div style={{
-            width: '80px',
-            height: '80px',
+            width: '72px',
+            height: '72px',
             borderRadius: '50%',
-            background: rebootOnline ? 'rgba(52, 211, 153, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-            border: `2px solid ${rebootOnline ? '#34d399' : 'rgba(56, 189, 248, 0.4)'}`,
+            background: rebootOnline ? 'rgba(124, 196, 160, 0.14)' : 'rgba(122, 162, 196, 0.14)',
+            border: `1px solid ${rebootOnline ? 'rgba(124, 196, 160, 0.35)' : 'rgba(122, 162, 196, 0.35)'}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            marginBottom: '1.5rem',
-            boxShadow: `0 0 25px ${rebootOnline ? 'rgba(52, 211, 153, 0.3)' : 'rgba(56, 189, 248, 0.25)'}`
+            marginBottom: '1.5rem'
           }}>
             {rebootOnline ? (
-              <FaCheckCircle style={{ fontSize: '2.5rem', color: '#34d399' }} />
+              <FaCheckCircle style={{ fontSize: '2.2rem', color: 'var(--success)' }} />
             ) : (
-              <FaSync className="animate-spin" style={{ fontSize: '2.2rem', color: 'var(--accent-color)' }} />
+              <FaSync className="animate-spin" style={{ fontSize: '2rem', color: 'var(--accent-color)' }} />
             )}
           </div>
 
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 800, margin: '0 0 0.5rem 0', letterSpacing: '-0.02em' }}>
+          <h2 style={{ fontSize: '1.65rem', fontWeight: 700, margin: '0 0 0.5rem 0', letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
             {rebootOnline ? 'System Reconnected!' : 'System Restarting'}
           </h2>
           
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', margin: '0 0 2rem 0', lineHeight: 1.5 }}>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', margin: '0 0 1.75rem 0', lineHeight: 1.5 }}>
             {rebootOnline 
               ? 'The WADM server is up and responding. Refreshing your session...'
               : 'The server hardware and services are restarting. This screen waits automatically so you do not see browser connection errors.'}
           </p>
 
-          {/* Firmware-Style Pulsing Progress Bar */}
+          {/* Progress Bar */}
           <div style={{
             width: '100%',
-            height: '8px',
-            background: 'rgba(255, 255, 255, 0.08)',
+            height: '6px',
+            background: 'var(--surface-3)',
             borderRadius: '4px',
             overflow: 'hidden',
             marginBottom: '1.5rem',
@@ -189,12 +187,9 @@ export const ServerStatusOverlay: React.FC = () => {
             <div style={{
               height: '100%',
               width: rebootOnline ? '100%' : `${Math.min(15 + elapsed * 2.8, 95)}%`,
-              background: rebootOnline 
-                ? 'linear-gradient(90deg, #10b981, #34d399)'
-                : 'linear-gradient(90deg, #0284c7, #38bdf8, #818cf8)',
+              background: rebootOnline ? 'var(--success)' : 'var(--accent-color)',
               borderRadius: '4px',
-              transition: 'width 0.5s ease-out',
-              boxShadow: '0 0 12px rgba(56, 189, 248, 0.5)'
+              transition: 'width 0.5s ease-out'
             }} />
           </div>
 
@@ -206,18 +201,17 @@ export const ServerStatusOverlay: React.FC = () => {
             alignItems: 'center',
             fontSize: '0.85rem',
             color: 'var(--text-secondary)',
-            background: 'rgba(0, 0, 0, 0.25)',
+            background: 'var(--surface-2)',
             padding: '0.75rem 1rem',
             borderRadius: '8px',
-            border: '1px solid rgba(255, 255, 255, 0.05)'
+            border: '1px solid var(--glass-border)'
           }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: rebootOnline ? '#34d399' : '#e2e8f0' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: rebootOnline ? 'var(--success)' : 'var(--text-primary)' }}>
               <span style={{
                 width: '8px',
                 height: '8px',
                 borderRadius: '50%',
-                background: rebootOnline ? '#34d399' : '#38bdf8',
-                boxShadow: `0 0 8px ${rebootOnline ? '#34d399' : '#38bdf8'}`
+                background: rebootOnline ? 'var(--success)' : 'var(--accent-color)'
               }} />
               {statusText}
             </span>
@@ -237,24 +231,23 @@ export const ServerStatusOverlay: React.FC = () => {
         position: 'fixed',
         inset: 0,
         zIndex: 99999,
-        background: 'rgba(10, 15, 29, 0.97)',
-        backdropFilter: 'blur(20px)',
+        background: 'rgba(13, 17, 23, 0.96)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
         padding: '2rem',
-        color: '#fff'
+        color: 'var(--text-primary)'
       }}>
         <div style={{
           maxWidth: '480px',
           width: '100%',
-          background: 'rgba(23, 32, 54, 0.8)',
-          border: '1px solid rgba(248, 113, 113, 0.3)',
-          borderRadius: '16px',
-          padding: '2.5rem',
+          background: 'var(--surface-1)',
+          border: '1px solid rgba(217, 130, 130, 0.3)',
+          borderRadius: '14px',
+          padding: '2.25rem',
           textAlign: 'center',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)'
+          boxShadow: '0 18px 40px rgba(0, 0, 0, 0.55)'
         }}>
           <div style={{
             width: '72px',
@@ -299,13 +292,12 @@ export const ServerStatusOverlay: React.FC = () => {
       zIndex: 99999,
       maxWidth: '420px',
       width: 'calc(100vw - 3rem)',
-      background: 'rgba(23, 32, 54, 0.95)',
-      backdropFilter: 'blur(16px)',
-      border: '1px solid rgba(248, 113, 113, 0.4)',
+      background: 'var(--surface-1)',
+      border: '1px solid rgba(217, 130, 130, 0.4)',
       borderRadius: '12px',
       padding: '1.25rem',
-      boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 0 20px rgba(248, 113, 113, 0.2)',
-      color: '#fff'
+      boxShadow: '0 16px 32px rgba(0, 0, 0, 0.5)',
+      color: 'var(--text-primary)'
     }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
         <div style={{

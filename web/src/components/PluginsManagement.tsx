@@ -131,11 +131,8 @@ export const PluginsManagement: React.FC<PluginsManagementProps> = ({ onSelectPl
     <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       {/* Top Header Card */}
       <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-            <FaPuzzlePiece style={{ fontSize: '1.5rem', color: 'var(--accent-color)' }} />
-            <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 700 }}>Dynamic Plugin Host</h2>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <FaPuzzlePiece style={{ fontSize: '1.2rem', color: 'var(--accent-color)', flexShrink: 0 }} />
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
             Out-of-Process sidecar plugins communicating over Unix Domain Sockets with JSON-RPC 2.0 fault isolation.
           </p>

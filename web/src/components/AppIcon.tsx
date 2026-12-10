@@ -47,8 +47,9 @@ export default function AppIcon({ icon, name, size, style }: AppIconProps) {
         justifyContent: 'center',
         fontWeight: 700,
         fontSize: size * 0.45,
-        color: '#fff',
-        background: `linear-gradient(135deg, hsl(${hue} 65% 45%), hsl(${(hue + 40) % 360} 65% 35%))`,
+        color: '#e6edf3',
+        background: `hsl(${hue} 32% 24%)`,
+        border: `1px solid hsl(${hue} 36% 36%)`,
         flexShrink: 0,
         ...style,
       }}

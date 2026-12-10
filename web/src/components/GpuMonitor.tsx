@@ -26,13 +26,13 @@ export const GpuMonitor: React.FC = () => {
 
   const getTempColor = (temp: number): string => {
     if (temp <= 0) return '#94a3b8';
-    if (temp < 60) return '#34d399'; // cool green
-    if (temp < 75) return '#fbbf24'; // warm yellow
-    return '#f87171'; // hot red
+    if (temp < 60) return 'var(--success)'; // cool green
+    if (temp < 75) return 'var(--warning)'; // warm yellow
+    return 'var(--danger)'; // hot red
   };
 
   const getLoadColor = (load: number): string => {
-    if (load < 50) return '#38bdf8';
+    if (load < 50) return 'var(--accent-color)';
     if (load < 85) return '#a78bfa';
     return '#f43f5e';
   };
@@ -128,7 +128,7 @@ export const GpuMonitor: React.FC = () => {
           <div className="glass-panel" style={{ padding: '1.25rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 600 }}>
               <span>VRAM MEMORY</span>
-              <FaMemory style={{ color: '#a78bfa' }} />
+              <FaMemory style={{ color: 'var(--pastel-lavender)' }} />
             </div>
             <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#e2e8f0', letterSpacing: '-0.02em' }}>
               {vramPercent}%
@@ -136,7 +136,7 @@ export const GpuMonitor: React.FC = () => {
             <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
               <div style={{
                 width: `${vramPercent}%`, height: '100%',
-                background: 'linear-gradient(90deg, #818cf8, #a78bfa)', transition: 'width 0.3s ease'
+                background: 'var(--pastel-lavender)', transition: 'width 0.3s ease'
               }} />
             </div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
@@ -168,16 +168,16 @@ export const GpuMonitor: React.FC = () => {
           <div className="glass-panel" style={{ padding: '1.25rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 600 }}>
               <span>POWER AND HARDWARE</span>
-              <FaBolt style={{ color: '#fbbf24' }} />
+              <FaBolt style={{ color: 'var(--warning)' }} />
             </div>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#fbbf24', letterSpacing: '-0.02em' }}>
+            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--warning)', letterSpacing: '-0.02em' }}>
               {activeGpu.power_watts ? `${activeGpu.power_watts.toFixed(1)} W` : activeGpu.vendor}
             </div>
             <div style={{ fontSize: '0.8rem', color: '#fff', fontWeight: 500 }}>
               PCI: {activeGpu.pci_id || 'Yerel'}
             </div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-              Vendor: <span style={{ color: '#38bdf8', fontWeight: 600 }}>{activeGpu.vendor}</span>
+              Vendor: <span style={{ color: 'var(--accent-color)', fontWeight: 600 }}>{activeGpu.vendor}</span>
             </div>
           </div>
         </div>
@@ -196,8 +196,8 @@ export const GpuMonitor: React.FC = () => {
               <AreaChart data={history} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="gpuLoadGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.8} />
-                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#7aa2c4" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#7aa2c4" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
@@ -213,7 +213,7 @@ export const GpuMonitor: React.FC = () => {
                 <Area
                   type="monotone"
                   dataKey={(d) => d.gpus?.[selectedGpuIndex]?.load || 0}
-                  stroke="#38bdf8"
+                  stroke="#7aa2c4"
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#gpuLoadGrad)"
@@ -227,7 +227,7 @@ export const GpuMonitor: React.FC = () => {
         {/* Temperature Chart */}
         <div className="glass-panel" style={{ padding: '1.25rem', borderRadius: '12px' }}>
           <h4 style={{ margin: '0 0 1rem 0', fontSize: '0.95rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FaThermometerHalf style={{ color: '#f87171' }} />
+            <FaThermometerHalf style={{ color: 'var(--danger)' }} />
             GPU Temperature Over Time (°C, 60 seconds)
           </h4>
           <div style={{ width: '100%', height: '220px' }}>
@@ -235,8 +235,8 @@ export const GpuMonitor: React.FC = () => {
               <AreaChart data={history} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="gpuTempGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f87171" stopOpacity={0.8} />
-                    <stop offset="95%" stopColor="#f87171" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#d98282" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#d98282" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
@@ -252,7 +252,7 @@ export const GpuMonitor: React.FC = () => {
                 <Area
                   type="monotone"
                   dataKey={(d) => d.gpus?.[selectedGpuIndex]?.temp || 0}
-                  stroke="#f87171"
+                  stroke="#d98282"
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#gpuTempGrad)"
@@ -277,15 +277,15 @@ export const GpuMonitor: React.FC = () => {
           </div>
           <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.75rem', borderRadius: '8px' }}>
             <div style={{ color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Vendor Architecture</div>
-            <div style={{ fontWeight: 600, color: '#38bdf8' }}>{activeGpu.vendor}</div>
+            <div style={{ fontWeight: 600, color: 'var(--accent-color)' }}>{activeGpu.vendor}</div>
           </div>
           <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.75rem', borderRadius: '8px' }}>
             <div style={{ color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>PCI Bus ID</div>
-            <div style={{ fontWeight: 600, fontFamily: 'monospace', color: '#fbbf24' }}>{activeGpu.pci_id || '0000:01:00.0'}</div>
+            <div style={{ fontWeight: 600, fontFamily: 'monospace', color: 'var(--warning)' }}>{activeGpu.pci_id || '0000:01:00.0'}</div>
           </div>
           <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.75rem', borderRadius: '8px' }}>
             <div style={{ color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Driver Status</div>
-            <div style={{ fontWeight: 600, color: activeGpu.error ? '#f87171' : '#34d399' }}>
+            <div style={{ fontWeight: 600, color: activeGpu.error ? 'var(--danger)' : 'var(--success)' }}>
               {activeGpu.error ? `Warning: ${activeGpu.error}` : 'Active and Connected'}
             </div>
           </div>

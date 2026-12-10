@@ -68,12 +68,11 @@ const CustomPercentTooltip = ({ active, payload }: TooltipProps) => {
 
         return (
             <div className="custom-tooltip" style={{
-                backgroundColor: 'rgba(20, 20, 30, 0.95)',
+                backgroundColor: 'var(--surface-1)',
                 border: '1px solid var(--glass-border)',
                 padding: '0.6rem 0.8rem',
                 borderRadius: '8px',
-                backdropFilter: 'blur(12px)',
-                boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
                 fontSize: '0.85rem'
             }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
@@ -96,12 +95,11 @@ const CustomTempTooltip = ({ active, payload }: TooltipProps) => {
     if (active && payload && payload.length) {
         return (
             <div className="custom-tooltip" style={{
-                backgroundColor: 'rgba(20, 20, 30, 0.95)',
+                backgroundColor: 'var(--surface-1)',
                 border: '1px solid var(--glass-border)',
                 padding: '0.6rem 0.8rem',
                 borderRadius: '8px',
-                backdropFilter: 'blur(12px)',
-                boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '0.4rem'
@@ -126,12 +124,11 @@ const CustomNetworkTooltip = ({ active, payload }: TooltipProps) => {
     if (active && payload && payload.length) {
         return (
             <div className="custom-tooltip" style={{
-                backgroundColor: 'rgba(20, 20, 30, 0.95)',
+                backgroundColor: 'var(--surface-1)',
                 border: '1px solid var(--glass-border)',
                 padding: '0.6rem 0.8rem',
                 borderRadius: '8px',
-                backdropFilter: 'blur(12px)',
-                boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '0.4rem'
@@ -158,6 +155,13 @@ export default function SystemUsage() {
     const { addToast } = useToast();
     const [killing, setKilling] = useState<number | null>(null);
     const [flushing, setFlushing] = useState(false);
+    const [processSearch, setProcessSearch] = useState('');
+
+    const filteredProcesses = processes.filter((proc) => {
+        if (!processSearch.trim()) return true;
+        const q = processSearch.trim().toLowerCase();
+        return proc.name.toLowerCase().includes(q) || String(proc.pid).includes(q);
+    });
 
     const handleFlushMemory = async (action: 'memory_flush' | 'cache_clean') => {
         setFlushing(true);
@@ -309,7 +313,7 @@ export default function SystemUsage() {
                                         alignItems: 'center',
                                         gap: '0.35rem',
                                         background: 'rgba(52, 211, 153, 0.15)',
-                                        color: '#34d399',
+                                        color: 'var(--success)',
                                         border: '1px solid rgba(52, 211, 153, 0.3)',
                                         borderRadius: '6px',
                                         padding: '0.3rem 0.6rem',
@@ -476,6 +480,20 @@ export default function SystemUsage() {
 
             {activeTab === 'processes' && (
                 <div className="glass-panel" style={{ overflowX: 'auto', borderRadius: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 1.2rem', borderBottom: '1px solid var(--glass-border)', flexWrap: 'wrap', gap: '0.75rem' }}>
+                        <input
+                            type="search"
+                            aria-label="Search processes"
+                            className="input-field"
+                            placeholder="Search processes by name or PID..."
+                            value={processSearch}
+                            onChange={(e) => setProcessSearch(e.target.value)}
+                            style={{ maxWidth: '320px', padding: '0.5rem 0.85rem', fontSize: '0.88rem' }}
+                        />
+                        <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                            Showing {filteredProcesses.length} / {processes.length} processes
+                        </span>
+                    </div>
                     <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0', textAlign: 'left' }}>
                         <thead>
                             <tr style={{ background: 'rgba(255,255,255,0.02)' }}>
@@ -487,7 +505,7 @@ export default function SystemUsage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {processes.map((proc) => (
+                            {filteredProcesses.map((proc) => (
                                 <tr key={proc.pid} className="table-row-hover">
                                     <td style={{ padding: '1rem 1.2rem', fontWeight: 500, borderBottom: '1px solid rgba(255,255,255,0.03)' }}>{proc.name}</td>
                                     <td style={{ padding: '1rem 1.2rem', fontFamily: 'monospace', color: 'var(--text-secondary)', borderBottom: '1px solid rgba(255,255,255,0.03)' }}>{proc.pid}</td>

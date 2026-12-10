@@ -9,7 +9,7 @@ import type { PluginRuntimeInfo } from './types';
 import { DependencyModal } from './components/DependencyModal';
 import { DependencyWarning } from './components/DependencyWarning';
 import { RootWarningModal } from './components/RootWarningModal';
-import { ModalProvider, useModal } from './context/ModalContext';
+import { ModalProvider } from './context/ModalContext';
 import { JobProvider } from './context/JobContext';
 import { JobProgressModal } from './components/JobProgressModal';
 import { ToastProvider, useToast } from './context/ToastContext';
@@ -20,7 +20,7 @@ import { DependencyProvider } from './context/DependencyContext';
 import { StatsProvider, useStats } from './context/StatsContext';
 import { SystemProvider, useSystem } from './context/SystemContext';
 import { TerminalProvider } from './context/TerminalContext';
-import { ServerStatusProvider, useServerStatus } from './context/ServerStatusContext';
+import { ServerStatusProvider } from './context/ServerStatusContext';
 import { ServerStatusOverlay } from './components/ServerStatusOverlay';
 import { ClusterProvider } from './context/ClusterContext';
 import { HeaderNodeSwitcher } from './components/HeaderNodeSwitcher';
@@ -55,9 +55,14 @@ import {
   FaCogs, FaShieldAlt, FaDocker, FaDatabase, FaTerminal,
   FaCog, FaSignOutAlt, FaBars, FaTimes, FaExclamationTriangle,
   FaListUl, FaLayerGroup, FaStore, FaFolderOpen, FaPuzzlePiece, FaPlug,
-  FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip, FaPowerOff, FaSync,
+  FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip,
   FaUserShield
 } from 'react-icons/fa';
+
+function getTabFromHash(): string {
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  return raw || 'dashboard';
+}
 
 function isOAuthCallbackPath(pathname: string): boolean {
   return (
@@ -79,20 +84,33 @@ function MainContent() {
   } = useKorganAuth();
   const { stats } = useStats();
   const { systemInfo } = useSystem();
-  const { confirm } = useModal();
-  const { triggerReboot, triggerShutdown } = useServerStatus();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeTab, setActiveTab] = useState<string>(() => getTabFromHash());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [plugins, setPlugins] = useState<PluginRuntimeInfo[]>([]);
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname);
   const { addToast } = useToast();
 
+  const selectTab = useCallback((tab: string) => {
+    setActiveTab(tab);
+    const targetHash = `#/${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }, []);
+
   useEffect(() => {
     const onPopState = () => {
       setRoutePath(window.location.pathname);
     };
+    const onHashChange = () => {
+      setActiveTab(getTabFromHash());
+    };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onHashChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -205,17 +223,17 @@ function MainContent() {
         <div style={{ display: effectiveTab === 'terminal' ? 'none' : 'block' }}>
           {(() => {
             if (effectiveTab === 'plugins') {
-              return <PluginsManagement onSelectPlugin={(id) => setActiveTab(`plugin-${id}`)} />;
+              return <PluginsManagement onSelectPlugin={(id) => selectTab(`plugin-${id}`)} />;
             }
             if (effectiveTab.startsWith('plugin-')) {
               const pluginId = effectiveTab.replace('plugin-', '');
-              return <PluginContainer pluginId={pluginId} onBack={() => setActiveTab('plugins')} />;
+              return <PluginContainer pluginId={pluginId} onBack={() => selectTab('plugins')} />;
             }
             switch (effectiveTab) {
               case 'account-security': return <AccountSecurity />;
               case 'iam-overview': return isAdmin() ? <IamOverview /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'korgan-users': return isAdmin() ? <KorganUsersAdmin /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
-              case 'cluster': return <ClusterOverview onSelectNodeAndNavigate={() => setActiveTab('dashboard')} />;
+              case 'cluster': return <ClusterOverview onSelectNodeAndNavigate={() => selectTab('dashboard')} />;
               case 'management': return <SystemManagement />;
               case 'info': return <SystemInfo />;
               case 'usage': return <SystemUsage />;
@@ -232,7 +250,7 @@ function MainContent() {
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
               case 'files': return (canOperate() || isAdmin()) ? <FileExplorer /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
-              default: return <Dashboard stats={stats} onNavigate={setActiveTab} />;
+              default: return <Dashboard stats={stats} onNavigate={selectTab} />;
             }
           })()}
         </div>
@@ -257,7 +275,7 @@ function MainContent() {
             width: '36px',
             height: '36px',
             borderWidth: '3px',
-            borderTopColor: 'var(--accent-color, #3b82f6)'
+            borderTopColor: 'var(--accent-color)'
           }} />
           <span style={{ fontSize: '0.9rem', letterSpacing: '0.05em' }}>Loading WADM session...</span>
         </div>
@@ -289,30 +307,30 @@ function MainContent() {
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
               <div style={{
-                width: '36px', height: '36px',
-                borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                overflow: 'hidden', boxShadow: '0 0 15px rgba(56, 189, 248, 0.2)', border: '1px solid var(--glass-border)',
-                padding: '4px'
+                width: '32px', height: '32px',
+                borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                overflow: 'hidden', border: '1px solid var(--glass-border)',
+                padding: '3px', background: 'var(--surface-2)'
               }}>
                 <img src="/logo.png" alt="WADM" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </div>
-              <h1 style={{ fontSize: '1.35rem', fontWeight: 800, letterSpacing: '-0.02em', background: 'linear-gradient(to right, #fff, #94a3b8)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Korgan IAM</h1>
+              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>Korgan IAM</h1>
             </div>
             <button type="button" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation" style={{ fontSize: '1.2rem' }}>
               <FaTimes />
             </button>
           </div>
 
-          <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem', overflowY: 'auto' }} className="custom-scroll">
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.5rem', letterSpacing: '0.05em' }}>ACCOUNT</div>
+          <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.2rem', overflowY: 'auto' }} className="custom-scroll">
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.35rem', letterSpacing: '0.05em' }}>ACCOUNT</div>
             <button
               type="button"
               className="nav-link active"
               onClick={() => {
-                setActiveTab('account-security');
+                selectTab('account-security');
                 setMobileMenuOpen(false);
               }}
-              style={{ padding: '0.6rem 1rem', width: '100%', textAlign: 'left' }}
+              style={{ width: '100%', textAlign: 'left' }}
             >
               <FaUserShield style={{ fontSize: '1.1rem', minWidth: '20px' }} />
               <span style={{ fontSize: '0.9rem' }}>Account &amp; Security</span>
@@ -356,7 +374,7 @@ function MainContent() {
             </div>
           </header>
 
-          <div style={{ flex: 1, minHeight: 0 }}>
+          <div style={{ flex: 1, minHeight: 0, minWidth: 0, width: '100%' }}>
             <Suspense fallback={<div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}><div className="spinner" /></div>}>
               <AccountSecurity />
             </Suspense>
@@ -401,21 +419,20 @@ function MainContent() {
             addToast(`This section requires ${disabledReason}`, "warning");
             return;
           }
-          setActiveTab(item.id); 
+          selectTab(item.id); 
           setMobileMenuOpen(false); 
         }}
         style={{ 
-          opacity: isDisabled ? 0.4 : 1,
+          opacity: isDisabled ? 0.45 : 1,
           cursor: isDisabled ? 'not-allowed' : 'pointer',
-          padding: '0.6rem 1rem',
           width: '100%',
           textAlign: 'left',
           background: effectiveTab === item.id ? undefined : 'transparent'
         }}
         title={disabledReason}
       >
-        <item.icon style={{ fontSize: '1.1rem', minWidth: '20px' }} />
-        <span style={{ fontSize: '0.9rem' }}>{item.label}</span>
+        <item.icon style={{ fontSize: '1rem', minWidth: '18px' }} />
+        <span style={{ fontSize: '0.86rem' }}>{item.label}</span>
         {isAdminDisabled ? (
           <FaLock style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-secondary)' }} />
         ) : isPrivilegedDisabled ? (
@@ -476,73 +493,72 @@ function MainContent() {
       <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`}>
         <div style={{
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          paddingBottom: '1.5rem', borderBottom: '1px solid var(--glass-border)', marginBottom: '1rem'
+          paddingBottom: '0.9rem', borderBottom: '1px solid var(--glass-border)', marginBottom: '0.25rem'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             <div style={{
-              width: '36px', height: '36px',
-              borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              overflow: 'hidden', boxShadow: '0 0 15px rgba(56, 189, 248, 0.2)', border: '1px solid var(--glass-border)',
-              padding: '4px'
+              width: '32px', height: '32px',
+              borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              overflow: 'hidden', border: '1px solid var(--glass-border)',
+              padding: '3px', background: 'var(--surface-2)'
             }}>
               <img src="/logo.png" alt="WADM" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 800, letterSpacing: '-0.02em', background: 'linear-gradient(to right, #fff, #94a3b8)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>WADM</h1>
+            <h1 style={{ fontSize: '1.3rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>WADM</h1>
           </div>
           <button type="button" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation" style={{ fontSize: '1.2rem' }}>
             <FaTimes />
           </button>
         </div>
 
-        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.25rem', overflowY: 'auto' }} className="custom-scroll">
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.5rem', letterSpacing: '0.05em' }}>MAIN</div>
+        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.15rem', overflowY: 'auto' }} className="custom-scroll">
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.25rem', letterSpacing: '0.06em' }}>MAIN</div>
           {NAV_ITEMS.filter(i => ['dashboard', 'cluster', 'usage', 'gpu', 'info'].includes(i.id)).map(item => renderNavItem(item))}
           
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.8rem', letterSpacing: '0.05em' }}>RESOURCES</div>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>RESOURCES</div>
           {NAV_ITEMS.filter(i => ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'appstore', 'files'].includes(i.id)).map(item => renderNavItem(item))}
           
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.8rem', letterSpacing: '0.05em' }}>TOOLS</div>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>TOOLS</div>
           {NAV_ITEMS.filter(i => ['terminal', 'logs', 'audit', 'users', 'ssl', 'settings'].includes(i.id)).map(item => renderNavItem(item))}
 
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.8rem', letterSpacing: '0.05em' }}>KORGAN IAM</div>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>KORGAN IAM</div>
           {NAV_ITEMS.filter(i => ['iam-overview', 'korgan-users'].includes(i.id)).map(item => renderNavItem(item))}
 
           {korganAuthenticated && (
             <>
-              <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.8rem', letterSpacing: '0.05em' }}>ACCOUNT</div>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>ACCOUNT</div>
               {NAV_ITEMS.filter(i => i.id === 'account-security').map(item => renderNavItem(item))}
             </>
           )}
 
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.5rem 1rem', marginTop: '0.8rem', letterSpacing: '0.05em' }}>EXTENSIONS</div>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>EXTENSIONS</div>
           {NAV_ITEMS.filter(i => ['plugins'].includes(i.id)).map(item => renderNavItem(item))}
           {plugins.filter(p => p.state === 'running').map(p => (
             <button
               type="button"
               key={`plugin-${p.manifest.id}`}
               className={`nav-link ${effectiveTab === `plugin-${p.manifest.id}` ? 'active' : ''}`}
-              onClick={() => { setActiveTab(`plugin-${p.manifest.id}`); setMobileMenuOpen(false); }}
+              onClick={() => { selectTab(`plugin-${p.manifest.id}`); setMobileMenuOpen(false); }}
               style={{
-                padding: '0.6rem 1rem',
                 width: '100%',
                 textAlign: 'left',
                 background: effectiveTab === `plugin-${p.manifest.id}` ? undefined : 'transparent'
               }}
               title={`Running plugin: ${p.manifest.name}`}
             >
-              <FaPlug style={{ fontSize: '1.1rem', minWidth: '20px', color: 'var(--accent-color)' }} />
-              <span style={{ fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <FaPlug style={{ fontSize: '1rem', minWidth: '18px', color: 'var(--accent-color)' }} />
+              <span style={{ fontSize: '0.86rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {p.manifest.ui.title || p.manifest.name}
               </span>
-              <span style={{ marginLeft: 'auto', width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)' }} />
+              <span style={{ marginLeft: 'auto', width: '7px', height: '7px', borderRadius: '50%', background: 'var(--success)' }} />
             </button>
           ))}
         </nav>
 
-        <div style={{ padding: '1rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ padding: '0.75rem 0.25rem 0.25rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span style={{ color: 'var(--text-primary)', fontSize: '0.85rem', fontWeight: 600 }}>v0.99.0</span>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>Stable Build</span>
+            <span style={{ color: 'var(--text-primary)', fontSize: '0.82rem', fontWeight: 600 }}>v0.99.0</span>
+            <span style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>Stable Build</span>
           </div>
           <button
             type="button"
@@ -550,7 +566,7 @@ function MainContent() {
             onClick={handleLogout}
             aria-label="Sign Out"
             title="Sign Out"
-            style={{ fontSize: '0.85rem', padding: '0.5rem 0.75rem', display: 'flex', gap: '0.45rem', alignItems: 'center' }}
+            style={{ fontSize: '0.82rem', padding: '0.45rem 0.65rem', display: 'flex', gap: '0.4rem', alignItems: 'center' }}
           >
             <FaSignOutAlt />
             <span>Sign Out</span>
@@ -559,36 +575,36 @@ function MainContent() {
       </aside>
 
       <main className="main-content">
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.75rem', borderBottom: '1px solid var(--glass-border)', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
             <button type="button" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation" aria-expanded={mobileMenuOpen}>
               <FaBars />
             </button>
-            <h2 style={{ fontSize: '1.75rem', fontWeight: 700, margin: 0 }}>{getHeaderTitle()}</h2>
-            <HeaderNodeSwitcher onOpenClusterTab={() => setActiveTab('cluster')} />
+            <h2 style={{ fontSize: '1.5rem', fontWeight: 700, margin: 0 }}>{getHeaderTitle()}</h2>
+            <HeaderNodeSwitcher onOpenClusterTab={() => selectTab('cluster')} />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
             {/* RBAC Session Badge */}
             {authUser && (
               <div className="glass-panel" style={{
-                padding: '0.45rem 0.85rem',
-                fontSize: '0.85rem',
+                padding: '0.4rem 0.75rem',
+                fontSize: '0.82rem',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.5rem',
-                borderRadius: '10px'
+                gap: '0.45rem',
+                borderRadius: '8px'
               }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Session:</span>
                 <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{authUser.username}</span>
                 <span style={{
                   padding: '1px 6px',
                   borderRadius: '4px',
-                  fontSize: '0.7rem',
+                  fontSize: '0.68rem',
                   fontWeight: 700,
                   textTransform: 'uppercase',
-                  background: role === 'admin' ? 'rgba(239, 68, 68, 0.2)' : role === 'operator' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(168, 85, 247, 0.2)',
-                  color: role === 'admin' ? '#f87171' : role === 'operator' ? '#38bdf8' : '#c084fc',
-                  border: `1px solid ${role === 'admin' ? '#f87171' : role === 'operator' ? '#38bdf8' : '#c084fc'}40`
+                  background: role === 'admin' ? 'rgba(217, 130, 130, 0.16)' : role === 'operator' ? 'rgba(122, 162, 196, 0.16)' : 'rgba(165, 154, 209, 0.16)',
+                  color: role === 'admin' ? '#e39a9a' : role === 'operator' ? '#9bc0de' : '#beb4e3',
+                  border: `1px solid ${role === 'admin' ? 'rgba(217, 130, 130, 0.35)' : role === 'operator' ? 'rgba(122, 162, 196, 0.35)' : 'rgba(165, 154, 209, 0.35)'}`
                 }}>
                   {role}
                 </span>
@@ -596,131 +612,40 @@ function MainContent() {
             )}
 
             {/* Host System User */}
-            <div className={`glass-panel ${systemInfo && !systemInfo.is_root ? 'glow-warning' : ''}`} style={{ 
-              padding: '0.45rem 0.85rem', 
-              fontSize: '0.85rem', 
-              display: 'flex', 
+            <div className="glass-panel" style={{
+              padding: '0.4rem 0.75rem',
+              fontSize: '0.82rem',
+              display: 'flex',
               alignItems: 'center',
-              transition: 'all 0.3s ease',
-              borderRadius: '10px'
+              borderRadius: '8px',
+              borderColor: systemInfo && !systemInfo.is_root ? 'rgba(217, 181, 116, 0.4)' : 'var(--glass-border)'
             }}>
               {systemInfo ? (
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   {!systemInfo.is_root && (
-                    <span title="No Root Access" style={{ color: 'var(--warning)', display: 'flex', alignItems: 'center' }}>
+                    <span title="Running without root privileges" style={{ color: 'var(--warning)', display: 'flex', alignItems: 'center' }}>
                       <FaExclamationTriangle />
                     </span>
                   )}
                   <span style={{ color: 'var(--text-secondary)' }}>Host:</span>
-                  <span style={{ 
-                    fontWeight: 600, 
-                    color: systemInfo.is_root ? 'var(--text-primary)' : '#000',
-                    background: systemInfo.is_root ? 'transparent' : 'var(--warning)',
-                    padding: systemInfo.is_root ? '0' : '0.2rem 0.5rem',
-                    borderRadius: systemInfo.is_root ? '4px' : '4px',
-                    marginLeft: systemInfo.is_root ? '0' : '0.2rem'
+                  <span style={{
+                    fontWeight: 600,
+                    color: systemInfo.is_root ? 'var(--text-primary)' : 'var(--warning)',
                   }}>{systemInfo.username}</span>
                 </span>
               ) : 'Loading...'}
             </div>
-
-            {/* Quick System Power Actions */}
-            {(isAdmin() || canManage) && (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: 'Restart System',
-                      message: 'Are you sure you want to restart the server now? A loading overlay is shown while it restarts, and the panel reconnects automatically once the system is back.',
-                      type: 'warning',
-                      confirmText: 'Restart'
-                    });
-                    if (ok) {
-                      try {
-                        await fetch('/api/system/power', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ action: 'reboot' })
-                        });
-                      } catch {
-                        /* expected socket close on reboot */
-                      }
-                      triggerReboot();
-                    }
-                  }}
-                  className="glass-panel"
-                  title="Restart System"
-                  style={{
-                    padding: '0.45rem 0.75rem',
-                    fontSize: '0.8rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    cursor: 'pointer',
-                    borderRadius: '10px',
-                    color: 'var(--warning)',
-                    background: 'rgba(251, 191, 36, 0.1)',
-                    border: '1px solid rgba(251, 191, 36, 0.3)'
-                  }}
-                >
-                  <FaSync />
-                  <span style={{ fontWeight: 600 }}>Reboot</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: 'Shut Down System',
-                      message: 'Are you sure you want to shut the server down completely? It cannot be powered back on without physical access.',
-                      type: 'danger',
-                      confirmText: 'Shut Down System'
-                    });
-                    if (ok) {
-                      try {
-                        await fetch('/api/system/power', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ action: 'shutdown' })
-                        });
-                      } catch {
-                        /* expected socket close on shutdown */
-                      }
-                      triggerShutdown();
-                    }
-                  }}
-                  className="glass-panel"
-                  title="Shut Down System"
-                  style={{
-                    padding: '0.45rem 0.75rem',
-                    fontSize: '0.8rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    cursor: 'pointer',
-                    borderRadius: '10px',
-                    color: 'var(--danger)',
-                    background: 'rgba(239, 68, 68, 0.1)',
-                    border: '1px solid rgba(239, 68, 68, 0.3)'
-                  }}
-                >
-                  <FaPowerOff />
-                  <span style={{ fontWeight: 600 }}>Shutdown</span>
-                </button>
-              </div>
-            )}
           </div>
         </header>
 
-        <div style={{ flex: 1, minHeight: 0 }}>
+        <div style={{ flex: 1, minHeight: 0, minWidth: 0, width: '100%' }}>
           <Suspense fallback={
             <div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               <div className="spinner" style={{
                 width: '28px',
                 height: '28px',
                 borderWidth: '3px',
-                borderTopColor: 'var(--accent-color, #3b82f6)',
+                borderTopColor: 'var(--accent-color)',
                 margin: '0 auto 1rem auto',
                 display: 'block'
               }} />

@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { useToast } from '../context/ToastContext';
 import { useSystem } from '../context/SystemContext';
 import { useAuth } from '../context/AuthContext';
+import { useJobs } from '../context/JobContext';
 
 interface Package {
     name: string;
@@ -39,6 +40,19 @@ export default function Packages() {
 
     const [searchQuery, setSearchQuery] = useState('');
     const { addToast } = useToast();
+    const { trackJob } = useJobs();
+    const removeDialogRef = useRef<HTMLDialogElement | null>(null);
+    const removeTitleId = useId();
+
+    useEffect(() => {
+        const dialog = removeDialogRef.current;
+        if (!dialog) return;
+        if (pendingRemove) {
+            if (!dialog.open) dialog.showModal();
+        } else if (dialog.open) {
+            dialog.close();
+        }
+    }, [pendingRemove]);
 
     const fetchPackages = useCallback(async () => {
         setLoading(true);
@@ -72,34 +86,48 @@ export default function Packages() {
     const handleUpdate = async (name: string) => {
         setActionState({ type: 'update', target: name });
         try {
-            await fetch('/api/packages/upgrade', {
+            const res = await fetch('/api/packages/upgrade', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name })
             });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || `Failed to update ${name}`);
+            }
             addToast(`Updated ${name}`, 'success');
             fetchPackages();
-        } catch {
-            addToast(`Failed to update ${name}`, 'error');
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : `Failed to update ${name}`, 'error');
         } finally {
             setActionState(null);
         }
     };
 
     const handleInstall = async () => {
-        if (!installPackageName) return;
+        const pkgName = installPackageName.trim();
+        if (!pkgName) return;
         setActionState({ type: 'install' });
         try {
-            await fetch('/api/packages/install', {
+            const res = await fetch('/api/packages/install', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: installPackageName })
+                body: JSON.stringify({ name: pkgName })
             });
-            addToast(`Installed ${installPackageName}`, 'success');
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.error || (typeof data === 'string' ? data : 'Failed to install package'));
+            }
+            if (data && data.job_id) {
+                trackJob(data.job_id, `Install package: ${pkgName}`);
+                addToast(`Installation of ${pkgName} started`, 'info');
+            } else {
+                addToast(`Installed ${pkgName}`, 'success');
+            }
             setInstallPackageName('');
             if (activeTab === 'installed') fetchPackages();
-        } catch {
-            addToast(`Failed to install`, 'error');
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : 'Failed to install', 'error');
         } finally {
             setActionState(null);
         }
@@ -116,7 +144,7 @@ export default function Packages() {
                 body: JSON.stringify({ name })
             });
             const text = await res.json();
-            setDryRunOutput(text);
+            setDryRunOutput(typeof text === 'string' ? text : text?.error || 'Could not determine dependencies.');
         } catch {
             setDryRunOutput('Could not determine dependencies. Be careful.');
         }
@@ -126,15 +154,19 @@ export default function Packages() {
         if (!pendingRemove) return;
         setActionState({ type: 'remove', target: pendingRemove });
         try {
-            await fetch('/api/packages/remove', {
+            const res = await fetch('/api/packages/remove', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: pendingRemove })
             });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || `Failed to remove ${pendingRemove}`);
+            }
             addToast(`Removed ${pendingRemove}`, 'success');
             fetchPackages();
-        } catch {
-            addToast(`Failed to remove`, 'error');
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : 'Failed to remove', 'error');
         } finally {
             setPendingRemove(null);
             setDryRunOutput(null);
@@ -161,16 +193,15 @@ export default function Packages() {
     return (
         <div className="glass-panel" style={{ padding: '0', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Header */}
-            <div style={{ padding: '1.5rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                    <h2 style={{ margin: 0 }}>Packages</h2>
-                    <div style={{ display: 'flex', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', padding: '0.25rem' }}>
+            <div style={{ padding: '1rem 1.5rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', background: 'var(--surface-2)', border: '1px solid var(--glass-border)', borderRadius: '8px', padding: '0.25rem' }}>
                         <button
                             onClick={() => setActiveTab('updates')}
                             style={{
-                                background: activeTab === 'updates' ? 'var(--accent-color)' : 'transparent',
-                                color: activeTab === 'updates' ? '#fff' : 'var(--text-secondary)',
-                                border: 'none', padding: '0.5rem 1rem', borderRadius: '6px', cursor: 'pointer', fontWeight: 500
+                                background: activeTab === 'updates' ? 'var(--accent-solid)' : 'transparent',
+                                color: activeTab === 'updates' ? '#f8fafc' : 'var(--text-secondary)',
+                                border: 'none', padding: '0.45rem 0.95rem', borderRadius: '6px', cursor: 'pointer', fontWeight: 500
                             }}
                         >
                             Updates
@@ -178,9 +209,9 @@ export default function Packages() {
                         <button
                             onClick={() => setActiveTab('installed')}
                             style={{
-                                background: activeTab === 'installed' ? 'var(--accent-color)' : 'transparent',
-                                color: activeTab === 'installed' ? '#fff' : 'var(--text-secondary)',
-                                border: 'none', padding: '0.5rem 1rem', borderRadius: '6px', cursor: 'pointer', fontWeight: 500
+                                background: activeTab === 'installed' ? 'var(--accent-solid)' : 'transparent',
+                                color: activeTab === 'installed' ? '#f8fafc' : 'var(--text-secondary)',
+                                border: 'none', padding: '0.45rem 0.95rem', borderRadius: '6px', cursor: 'pointer', fontWeight: 500
                             }}
                         >
                             Installed
@@ -273,33 +304,80 @@ export default function Packages() {
                 </table>
             </div>
 
-            {/* Removal Confirmation Modal */}
+            {/* Removal Confirmation Native Top-Layer <dialog> */}
             {pendingRemove && (
-                <div style={{
-                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-                    background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(5px)',
-                    display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000
-                }}>
-                    <div className="glass-panel" style={{ width: '500px', maxWidth: '90%', padding: '2rem', maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
-                        <h3 style={{ marginTop: 0, color: 'var(--danger)' }}>Confirm Removal</h3>
-                        <p>Are you sure you want to remove <strong>{pendingRemove}</strong>?</p>
+                <dialog
+                    ref={removeDialogRef}
+                    className="korgan-modal glass-panel"
+                    aria-labelledby={removeTitleId}
+                    {...({ closedby: 'closerequest' } as Record<string, string>)}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        if (actionState?.type !== 'remove') setPendingRemove(null);
+                    }}
+                    style={{
+                        maxWidth: '520px',
+                        padding: '1.75rem',
+                        maxHeight: '85vh',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                    }}
+                >
+                    <h1
+                        id={removeTitleId}
+                        style={{
+                            marginTop: 0,
+                            marginBottom: '0.75rem',
+                            fontSize: '1.25rem',
+                            background: 'none',
+                            WebkitTextFillColor: 'var(--danger)',
+                            color: 'var(--danger)',
+                        }}
+                    >
+                        Confirm Removal
+                    </h1>
+                    <p style={{ margin: '0 0 1rem 0' }}>
+                        Are you sure you want to remove <strong>{pendingRemove}</strong>?
+                    </p>
 
-                        <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1rem', borderRadius: '8px', flex: 1, overflow: 'auto', marginBottom: '1.5rem' }}>
-                            <div style={{ fontWeight: 600, marginBottom: '0.5rem', color: 'var(--warning)' }}>Impact Analysis (Dry Run):</div>
-                            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: '0.85rem', fontFamily: 'monospace' }}>
-                                {dryRunOutput || 'Calculating dependencies...'}
-                            </pre>
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-                            <button className="btn-secondary" onClick={() => setPendingRemove(null)}>Cancel</button>
-                            <button className="btn-primary danger" onClick={confirmRemove} disabled={actionState?.type === 'remove'} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                {actionState?.type === 'remove' && <span className="spinner" style={{ width: '0.8rem', height: '0.8rem' }}></span>}
-                                {actionState?.type === 'remove' ? 'Removing...' : 'Confirm Remove'}
-                            </button>
-                        </div>
+                    <div style={{ background: 'rgba(0,0,0,0.35)', padding: '1rem', borderRadius: '8px', flex: 1, overflow: 'auto', maxHeight: '42vh', marginBottom: '1.5rem' }}>
+                        <div style={{ fontWeight: 600, marginBottom: '0.5rem', color: 'var(--warning)' }}>Impact Analysis (Dry Run):</div>
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: '0.85rem', fontFamily: 'monospace', color: 'var(--text-primary)' }}>
+                            {dryRunOutput || 'Calculating dependencies...'}
+                        </pre>
                     </div>
-                </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            autoFocus
+                            onClick={() => setPendingRemove(null)}
+                            disabled={actionState?.type === 'remove'}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            className="btn-primary danger"
+                            onClick={confirmRemove}
+                            disabled={actionState?.type === 'remove'}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.5rem',
+                                background: 'var(--danger-solid)',
+                                borderColor: 'var(--danger-solid)',
+                                color: '#f8fafc',
+                                textShadow: 'none',
+                            }}
+                        >
+                            {actionState?.type === 'remove' && <span className="spinner" style={{ width: '0.8rem', height: '0.8rem' }}></span>}
+                            {actionState?.type === 'remove' ? 'Removing...' : 'Confirm Remove'}
+                        </button>
+                    </div>
+                </dialog>
             )}
         </div>
     );

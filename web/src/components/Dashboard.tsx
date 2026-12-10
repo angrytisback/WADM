@@ -79,8 +79,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
 
     const networkContent = (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', alignItems: 'center' }}>
-            <span style={{ color: '#a78bfa', fontSize: '0.85rem' }}>↓ {formatRate(rxRate)}</span>
-            <span style={{ color: '#c4b5fd', fontSize: '0.85rem' }}>↑ {formatRate(txRate)}</span>
+            <span style={{ color: 'var(--pastel-lavender)', fontSize: '0.8rem' }}>↓ {formatRate(rxRate)}</span>
+            <span style={{ color: 'var(--accent-color)', fontSize: '0.8rem' }}>↑ {formatRate(txRate)}</span>
         </div>
     );
 
@@ -88,8 +88,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
         const vramPercent = gpu.vram_total > 0 ? (gpu.vram_used / gpu.vram_total) * 100 : 0;
         return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', alignItems: 'center' }}>
-                <span style={{ color: '#818cf8', fontSize: '0.85rem', fontWeight: 700 }}>{Math.round(gpu.load)}%</span>
-                <span style={{ color: '#a5b4fc', fontSize: '0.85rem', fontWeight: 700 }}>{Math.round(vramPercent)}%</span>
+                <span style={{ color: 'var(--pastel-lavender)', fontSize: '0.76rem', fontWeight: 700 }}>GPU {Math.round(gpu.load)}%</span>
+                <span style={{ color: 'var(--accent-color)', fontSize: '0.76rem', fontWeight: 700 }}>VRAM {Math.round(vramPercent)}%</span>
             </div>
         );
     };
@@ -106,7 +106,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                 >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                            <div style={{ padding: '0.5rem', background: 'rgba(59, 130, 246, 0.1)', borderRadius: '8px', color: 'var(--accent-color)' }}>
+                            <div style={{ padding: '0.5rem', background: 'rgba(122, 162, 196, 0.12)', borderRadius: '8px', color: 'var(--accent-color)' }}>
                                 <Icons.Activity />
                             </div>
                             <h3 style={{ fontSize: '1.25rem', margin: 0, fontWeight: 600 }}>System Load</h3>
@@ -119,9 +119,9 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: '0.4rem',
-                                    background: 'rgba(52, 211, 153, 0.15)',
-                                    color: '#34d399',
-                                    border: '1px solid rgba(52, 211, 153, 0.3)',
+                                    background: 'rgba(124, 196, 160, 0.14)',
+                                    color: 'var(--success)',
+                                    border: '1px solid rgba(124, 196, 160, 0.3)',
                                     borderRadius: '6px',
                                     padding: '0.35rem 0.75rem',
                                     fontSize: '0.8rem',
@@ -143,12 +143,10 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         overflowX: 'auto', 
                         padding: '0.5rem 1rem 1.5rem 1rem',
                         justifyContent: stats.gpus.length > 2 ? 'flex-start' : 'center',
-                        alignItems: 'center',
-                        scrollbarWidth: 'thin',
-                        scrollbarColor: 'var(--glass-border) transparent'
+                        alignItems: 'center'
                     }} className="custom-scroll">
                         <div style={{ flexShrink: 0 }}><CircularProgress value={stats.cpu_usage} color="var(--accent-color)" size={130} strokeWidth={10} label="CPU" /></div>
-                        <div style={{ flexShrink: 0 }}><CircularProgress value={memPercent} color="#34d399" size={130} strokeWidth={10} label="RAM" /></div>
+                        <div style={{ flexShrink: 0 }}><CircularProgress value={memPercent} color="var(--success)" size={130} strokeWidth={10} label="RAM" /></div>
                         
                         {stats.gpus.map((gpu, idx) => (
                             <div key={idx} style={{ flexShrink: 0 }}>
@@ -168,7 +166,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         ))}
 
                         {stats.swap_total > 0 && stats.gpus.length === 0 && (
-                            <div style={{ flexShrink: 0 }}><CircularProgress value={swapPercent} color="#f59e0b" size={130} strokeWidth={10} label="Swap" /></div>
+                            <div style={{ flexShrink: 0 }}><CircularProgress value={swapPercent} color="var(--warning)" size={130} strokeWidth={10} label="Swap" /></div>
                         )}
                         
                         <div style={{ flexShrink: 0 }}>
@@ -202,7 +200,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', opacity: !canManage ? 0.7 : 1 }}
                     title={privilegeHint}
                 >
-                    <div style={{ padding: '1rem', background: 'rgba(59, 130, 246, 0.1)', borderRadius: '50%', color: '#3b82f6', marginBottom: '0.5rem' }}>
+                    <div style={{ padding: '1rem', background: 'rgba(122, 162, 196, 0.12)', borderRadius: '50%', color: 'var(--accent-color)', marginBottom: '0.5rem' }}>
                         <Icons.Box />
                     </div>
                     <div style={{ fontSize: '3.5rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1 }}>
@@ -224,7 +222,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', opacity: !canManage ? 0.7 : 1 }}
                         title={privilegeHint}
                     >
-                        <div style={{ padding: '1rem', background: 'rgba(245, 158, 11, 0.1)', borderRadius: '50%', color: '#f59e0b', marginBottom: '0.5rem' }}>
+                        <div style={{ padding: '1rem', background: 'rgba(217, 181, 116, 0.12)', borderRadius: '50%', color: 'var(--warning)', marginBottom: '0.5rem' }}>
                             <Icons.Package />
                         </div>
                         <div style={{ fontSize: '3.5rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1 }}>
@@ -275,7 +273,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', opacity: !canManage ? 0.7 : 1 }}
                     title={privilegeHint}
                 >
-                    <div style={{ padding: '1rem', background: 'rgba(16, 185, 129, 0.1)', borderRadius: '50%', color: '#10b981', marginBottom: '0.5rem' }}>
+                    <div style={{ padding: '1rem', background: 'rgba(124, 196, 160, 0.12)', borderRadius: '50%', color: 'var(--success)', marginBottom: '0.5rem' }}>
                         <Icons.Server />
                     </div>
                     <div style={{ fontSize: '3.5rem', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1 }}>
@@ -294,7 +292,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', opacity: !canManage ? 0.7 : 1 }}
                     title={privilegeHint}
                 >
-                    <div style={{ padding: '1rem', background: stats.failed_services > 0 ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', borderRadius: '50%', color: stats.failed_services > 0 ? '#ef4444' : '#10b981', marginBottom: '0.5rem' }}>
+                    <div style={{ padding: '1rem', background: stats.failed_services > 0 ? 'rgba(217, 130, 130, 0.12)' : 'rgba(124, 196, 160, 0.12)', borderRadius: '50%', color: stats.failed_services > 0 ? 'var(--danger)' : 'var(--success)', marginBottom: '0.5rem' }}>
                         {stats.failed_services > 0 ? <Icons.Alert /> : <Icons.Check />}
                     </div>
                     <div style={{ fontSize: '3.5rem', fontWeight: 700, color: stats.failed_services > 0 ? 'var(--danger)' : 'var(--success)', lineHeight: 1 }}>
@@ -356,10 +354,10 @@ function DashboardFooter() {
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.2rem' }}>TEMPERATURES</div>
                 <div style={{ display: 'flex', gap: '1rem', fontWeight: 600 }}>
                     {info.cpu_temp && (
-                        <div style={{ color: '#34d399' }}>CPU: {info.cpu_temp.toFixed(1)}°C</div>
+                        <div style={{ color: 'var(--success)' }}>CPU: {info.cpu_temp.toFixed(1)}°C</div>
                     )}
                     {info.gpu_temp && (
-                        <div style={{ color: '#818cf8' }}>GPU: {info.gpu_temp.toFixed(0)}°C</div>
+                        <div style={{ color: 'var(--pastel-lavender)' }}>GPU: {info.gpu_temp.toFixed(0)}°C</div>
                     )}
                     {!info.cpu_temp && !info.gpu_temp && <div style={{ color: 'var(--text-secondary)' }}>N/A</div>}
                 </div>

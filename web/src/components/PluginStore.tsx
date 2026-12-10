@@ -18,6 +18,7 @@ import {
 import { useToast } from '../context/ToastContext';
 import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
+import { useModal } from '../context/ModalContext';
 import type { PluginStoreItemView } from '../types';
 
 interface PluginStoreProps {
@@ -35,6 +36,7 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
   const { addToast } = useToast();
   const { trackJob } = useJobs();
   const { isAdmin } = useAuth();
+  const { confirm } = useModal();
 
   const fetchCatalog = useCallback(async (showToast = false) => {
     setLoading(true);
@@ -150,9 +152,12 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
       return;
     }
 
-    const confirmed = window.confirm(
-      `Are you sure you want to completely uninstall '${plugin.name}'? This will stop its process and delete all related binary files.`
-    );
+    const confirmed = await confirm({
+      title: `Uninstall ${plugin.name}`,
+      message: `Are you sure you want to completely uninstall '${plugin.name}'? This will stop its process and delete all related binary files.`,
+      confirmText: 'Uninstall',
+      type: 'danger',
+    });
     if (!confirmed) return;
 
     setActionLoading(prev => ({ ...prev, [plugin.id]: 'uninstalling' }));
@@ -204,11 +209,11 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
   const renderIcon = (iconKey: string) => {
     switch (iconKey) {
       case 'FaShieldAlt':
-        return <FaShieldAlt style={{ fontSize: '1.75rem', color: '#10b981' }} />;
+        return <FaShieldAlt style={{ fontSize: '1.75rem', color: 'var(--success)' }} />;
       case 'FaServer':
-        return <FaServer style={{ fontSize: '1.75rem', color: '#3b82f6' }} />;
+        return <FaServer style={{ fontSize: '1.75rem', color: 'var(--accent-color)' }} />;
       case 'FaLock':
-        return <FaLock style={{ fontSize: '1.75rem', color: '#f59e0b' }} />;
+        return <FaLock style={{ fontSize: '1.75rem', color: 'var(--warning)' }} />;
       case 'FaDatabase':
         return <FaDatabase style={{ fontSize: '1.75rem', color: '#8b5cf6' }} />;
       default:
@@ -371,7 +376,7 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                           padding: '0.2rem 0.55rem',
                           borderRadius: '6px',
                           background: isInstalled ? 'rgba(16, 185, 129, 0.15)' : 'rgba(59, 130, 246, 0.15)',
-                          color: isInstalled ? '#10b981' : '#3b82f6',
+                          color: isInstalled ? 'var(--success)' : 'var(--accent-color)',
                           border: `1px solid ${isInstalled ? 'rgba(16, 185, 129, 0.3)' : 'rgba(59, 130, 246, 0.3)'}`,
                           display: 'flex',
                           alignItems: 'center',
@@ -382,7 +387,7 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                         v{plugin.version}
                       </span>
                       {isInstalled && (
-                        <span style={{ fontSize: '0.7rem', color: '#10b981' }}>
+                        <span style={{ fontSize: '0.7rem', color: 'var(--success)' }}>
                           Installed {plugin.installed_version ? `(v${plugin.installed_version})` : ''}
                         </span>
                       )}
@@ -485,9 +490,9 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                               gap: '0.4rem',
                               fontSize: '0.8rem',
                               padding: '0.4rem 0.8rem',
-                              background: '#f59e0b',
-                              borderColor: '#d97706',
-                              color: '#fff'
+                              background: 'var(--warning)',
+                              borderColor: 'var(--warning)',
+                              color: '#111827'
                             }}
                           >
                             <FaArrowUp />
@@ -535,7 +540,7 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                 </div>
 
                 {!isAdmin && (
-                  <div style={{ fontSize: '0.72rem', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '-0.4rem' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '-0.4rem' }}>
                     <FaExclamationTriangle /> Admin role required to install or manage store plugins
                   </div>
                 )}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { useToast } from '../context/ToastContext';
 import { useSystem } from '../context/SystemContext';
 import { useModal } from '../context/ModalContext';
@@ -68,6 +68,18 @@ export default function Database() {
     
     // Row Editor
     const [editingRow, setEditingRow] = useState<{ index: number, values: string[] } | null>(null);
+    const editDialogRef = useRef<HTMLDialogElement>(null);
+    const editTitleId = useId();
+
+    useEffect(() => {
+        const dlg = editDialogRef.current;
+        if (!dlg) return;
+        if (editingRow && !dlg.open) {
+            dlg.showModal();
+        } else if (!editingRow && dlg.open) {
+            dlg.close();
+        }
+    }, [editingRow]);
     const [savingRow, setSavingRow] = useState(false);
 
     const fetchDbs = useCallback(async () => {
@@ -142,9 +154,26 @@ export default function Database() {
         }
     };
 
+function isDestructiveSql(sql: string): boolean {
+    const stripped = sql
+        .replace(/--[^\n]*/g, ' ')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ');
+    return /\b(DROP\s+(TABLE|DATABASE|SCHEMA|INDEX|VIEW|FUNCTION|TRIGGER)|TRUNCATE\b|ALTER\s+TABLE\b[\s\S]*\bDROP\b|DELETE\s+FROM\b(?![\s\S]*\bWHERE\b))/i.test(stripped);
+}
+
     const runQuery = async (queryOverride?: string) => {
         const queryToRun = queryOverride || sqlQuery;
         if (!selectedEntity || !queryToRun.trim()) return;
+
+        if (!queryOverride && isDestructiveSql(queryToRun)) {
+            const ok = await confirm({
+                title: 'Confirm Destructive SQL Query',
+                message: 'This SQL statement contains a destructive operation (DROP, TRUNCATE, or DELETE without WHERE). Are you sure you want to execute it?',
+                type: 'danger',
+                confirmText: 'Run Query',
+            });
+            if (!ok) return;
+        }
         
         setExecuting(true);
         if (!queryOverride) {
@@ -635,7 +664,7 @@ export default function Database() {
                                 </header>
                                 <div className="custom-scroll" style={{ flex: 1, background: 'rgba(0,0,0,0.2)', borderRadius: '8px', overflow: 'auto' }}>
                                     {queryError ? (
-                                        <div style={{ padding: '1rem', color: '#f87171', fontFamily: 'monospace', fontSize: '0.85rem' }}>{queryError}</div>
+                                        <div style={{ padding: '1rem', color: 'var(--danger)', fontFamily: 'monospace', fontSize: '0.85rem' }}>{queryError}</div>
                                     ) : queryResult ? (
                                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                                             <thead style={{ background: 'rgba(255,255,255,0.05)', position: 'sticky', top: 0 }}>
@@ -754,50 +783,57 @@ export default function Database() {
 
             {/* ROW EDITOR MODAL */}
             {editingRow && dataResult && (
-                <div style={{ 
-                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, 
-                    background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', 
-                    justifyContent: 'center', zIndex: 2000, padding: '2rem'
-                }}>
-                    <div className="glass-panel" style={{ width: '100%', maxWidth: '600px', display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
-                        <header style={{ padding: '1.25rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                                <FaEdit style={{ color: 'var(--accent-color)' }} /> Edit Row
-                            </h3>
-                            <button className="btn-text" onClick={() => setEditingRow(null)}><FaTimes /></button>
-                        </header>
-                        
-                        <div className="custom-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem' }}>
-                            {dataResult.columns.map((col, i) => (
-                                <div key={col} style={{ marginBottom: '1rem' }}>
-                                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.4rem', fontWeight: 600 }}>
-                                        {col} {i === 0 && <span style={{ color: 'var(--accent-color)', fontSize: '0.7rem' }}>(PRIMARY KEY)</span>}
-                                    </label>
-                                    <input 
-                                        type="text"
-                                        className="input-field"
-                                        value={editingRow.values[i] || ''}
-                                        onChange={(e) => {
-                                            const newValues = [...editingRow.values];
-                                            newValues[i] = e.target.value;
-                                            setEditingRow({ ...editingRow, values: newValues });
-                                        }}
-                                        style={{ width: '100%' }}
-                                        disabled={i === 0} // Disable PK editing for safety
-                                    />
-                                </div>
-                            ))}
-                        </div>
+                <dialog
+                    ref={editDialogRef}
+                    className="korgan-modal"
+                    aria-labelledby={editTitleId}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        if (!savingRow) setEditingRow(null);
+                    }}
+                    onClick={(e) => {
+                        if (e.target === editDialogRef.current && !savingRow) setEditingRow(null);
+                    }}
+                    style={{ width: 'min(92vw, 600px)', maxHeight: '88vh', padding: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+                >
+                    <header style={{ padding: '1.15rem 1.25rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface-2)' }}>
+                        <h3 id={editTitleId} style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-primary)' }}>
+                            <FaEdit style={{ color: 'var(--accent-color)' }} /> Edit Row
+                        </h3>
+                        <button type="button" className="btn-text" onClick={() => setEditingRow(null)} disabled={savingRow} aria-label="Close"><FaTimes /></button>
+                    </header>
 
-                        <footer style={{ padding: '1.25rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-                            <button className="btn-text" onClick={() => setEditingRow(null)}>Cancel</button>
-                            <button className="btn-primary" onClick={saveEditedRow} disabled={savingRow}>
-                                {savingRow ? <span className="spinner"></span> : <FaSave style={{ marginRight: '0.5rem' }} />}
-                                Save Changes
-                            </button>
-                        </footer>
+                    <div className="custom-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1.25rem' }}>
+                        {dataResult.columns.map((col, i) => (
+                            <div key={col} style={{ marginBottom: '1rem' }}>
+                                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.4rem', fontWeight: 600 }}>
+                                    {col} {i === 0 && <span style={{ color: 'var(--accent-color)', fontSize: '0.7rem' }}>(PRIMARY KEY)</span>}
+                                </label>
+                                <input
+                                    type="text"
+                                    className="input-field"
+                                    autoFocus={i === 1}
+                                    value={editingRow.values[i] || ''}
+                                    onChange={(e) => {
+                                        const newValues = [...editingRow.values];
+                                        newValues[i] = e.target.value;
+                                        setEditingRow({ ...editingRow, values: newValues });
+                                    }}
+                                    style={{ width: '100%', boxSizing: 'border-box' }}
+                                    disabled={i === 0}
+                                />
+                            </div>
+                        ))}
                     </div>
-                </div>
+
+                    <footer style={{ padding: '1rem 1.25rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', background: 'var(--surface-2)' }}>
+                        <button type="button" className="btn-secondary" onClick={() => setEditingRow(null)} disabled={savingRow}>Cancel</button>
+                        <button type="button" className="btn-primary" onClick={saveEditedRow} disabled={savingRow}>
+                            {savingRow ? <span className="spinner"></span> : <FaSave style={{ marginRight: '0.4rem' }} />}
+                            Save Changes
+                        </button>
+                    </footer>
+                </dialog>
             )}
 
             <style>{`
@@ -805,7 +841,7 @@ export default function Database() {
                     background: rgba(255, 255, 255, 0.05) !important;
                 }
                 .table-row-hover:hover {
-                    background: rgba(56, 189, 248, 0.05) !important;
+                    background: rgba(122, 162, 196, 0.08) !important;
                 }
                 .custom-scroll::-webkit-scrollbar {
                     width: 6px;

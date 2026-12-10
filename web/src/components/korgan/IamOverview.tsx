@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import {
     FaUserShield, FaCheckCircle, FaExclamationTriangle,
     FaKey, FaHistory, FaBook, FaSync,
-    FaRocket, FaShieldAlt, FaChevronLeft, FaChevronRight
+    FaShieldAlt, FaChevronLeft, FaChevronRight
 } from 'react-icons/fa';
 import {
     getKorganStatus,
@@ -22,9 +22,9 @@ import type {
 import ProblemAlert from './ProblemAlert';
 
 const AUDIT_STATUS_BADGES: Record<string, { background: string; color: string }> = {
-    success: { background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e' },
-    failure: { background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' },
-    blocked: { background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24' },
+    success: { background: 'rgba(34, 197, 94, 0.15)', color: 'var(--success)' },
+    failure: { background: 'rgba(239, 68, 68, 0.15)', color: 'var(--danger)' },
+    blocked: { background: 'rgba(245, 158, 11, 0.18)', color: 'var(--warning)' },
 };
 
 function formatSettledError(reason: unknown): string {
@@ -118,7 +118,7 @@ function BootstrapDialog({
                         gap: '0.5rem',
                     }}
                 >
-                    <FaRocket style={{ color: '#a855f7' }} aria-hidden="true" />
+                    <FaUserShield style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
                     <span>Bootstrap Initial Superadmin</span>
                 </h1>
                 <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary, #94a3b8)', margin: 0 }}>
@@ -361,12 +361,9 @@ export const IamOverview: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%' }}>
             {/* Header */}
             <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                <div>
-                    <h2 style={{ fontSize: '1.4rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                        <FaUserShield style={{ color: 'var(--accent-color, #38bdf8)' }} aria-hidden="true" />
-                        <span>Korgan IAM Overview &amp; Control Center</span>
-                    </h2>
-                    <p style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.85rem', margin: '0.25rem 0 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+                    <FaUserShield style={{ color: 'var(--accent-color)', fontSize: '1.15rem', flexShrink: 0 }} aria-hidden="true" />
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', margin: 0 }}>
                         Zero-trust authentication engine, Ed25519 cryptographic tokens, and immutable audit logs.
                     </p>
                 </div>
@@ -399,25 +396,25 @@ export const IamOverview: React.FC = () => {
                     role="status"
                     aria-live="polite"
                     className="glass-panel"
-                    style={{ padding: '1rem', borderLeft: '4px solid #22c55e', background: 'rgba(34, 197, 94, 0.1)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}
+                    style={{ padding: '1rem', borderLeft: '4px solid var(--success)', background: 'rgba(34, 197, 94, 0.1)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}
                 >
-                    <FaCheckCircle style={{ color: '#22c55e', flexShrink: 0 }} aria-hidden="true" />
+                    <FaCheckCircle style={{ color: 'var(--success)', flexShrink: 0 }} aria-hidden="true" />
                     <span style={{ fontSize: '0.9rem', color: '#86efac' }}>{bootstrapSuccess}</span>
                 </div>
             )}
 
             {/* Quick Metrics Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '1rem' }}>
                 {/* Storage Mode */}
-                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8rem', fontWeight: 600 }}>STORAGE ENGINE</span>
-                        <FaShieldAlt style={{ color: '#38bdf8' }} aria-hidden="true" />
+                        <FaShieldAlt style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
                     </div>
                     <span style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-primary, #fff)' }}>
                         {status ? status.backend_mode.toUpperCase() : loading ? 'Loading...' : 'Unavailable'}
                     </span>
-                    <span style={{ fontSize: '0.75rem', color: status ? '#22c55e' : 'var(--text-secondary, #94a3b8)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <span style={{ fontSize: '0.75rem', color: status ? 'var(--success)' : 'var(--text-secondary, #94a3b8)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         {status ? (
                             <>
                                 <FaCheckCircle aria-hidden="true" />
@@ -439,20 +436,20 @@ export const IamOverview: React.FC = () => {
                 </div>
 
                 {/* Status & Readiness */}
-                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8rem', fontWeight: 600 }}>IAM READINESS</span>
                         {status?.ready === false ? (
-                            <FaExclamationTriangle style={{ color: '#ef4444' }} aria-hidden="true" />
+                            <FaExclamationTriangle style={{ color: 'var(--danger)' }} aria-hidden="true" />
                         ) : (
-                            <FaCheckCircle style={{ color: status?.ready ? '#22c55e' : '#94a3b8' }} aria-hidden="true" />
+                            <FaCheckCircle style={{ color: status?.ready ? 'var(--success)' : '#94a3b8' }} aria-hidden="true" />
                         )}
                     </div>
                     <span
                         style={{
                             fontSize: '1.35rem',
                             fontWeight: 700,
-                            color: status?.ready ? '#22c55e' : status?.ready === false ? '#ef4444' : '#94a3b8',
+                            color: status?.ready ? 'var(--success)' : status?.ready === false ? 'var(--danger)' : '#94a3b8',
                         }}
                     >
                         {status
@@ -471,13 +468,13 @@ export const IamOverview: React.FC = () => {
                 </div>
 
                 {/* Superadmin Bootstrap Status */}
-                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8rem', fontWeight: 600 }}>BOOTSTRAP STATUS</span>
-                        <FaRocket style={{ color: '#a855f7' }} aria-hidden="true" />
+                        <FaUserShield style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: '1.25rem', fontWeight: 700, color: status?.bootstrapped ? '#22c55e' : '#f59e0b' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <span style={{ fontSize: '1.05rem', fontWeight: 700, color: status?.bootstrapped ? 'var(--success)' : 'var(--warning)', wordBreak: 'break-word' }}>
                             {status ? (status.bootstrapped ? 'CONFIGURED' : 'UNBOOTSTRAPPED') : loading ? 'Checking...' : 'Unavailable'}
                         </span>
                         <button
@@ -492,6 +489,7 @@ export const IamOverview: React.FC = () => {
                                 padding: '0.3rem 0.6rem',
                                 fontSize: '0.75rem',
                                 borderRadius: '6px',
+                                flexShrink: 0,
                             }}
                         >
                             Bootstrap
@@ -503,7 +501,7 @@ export const IamOverview: React.FC = () => {
                 </div>
 
                 {/* Ed25519 JWKS Keys */}
-                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ color: 'var(--text-secondary, #94a3b8)', fontSize: '0.8rem', fontWeight: 600 }}>SIGNING KEYS (EdDSA)</span>
                         <FaKey style={{ color: '#eab308' }} aria-hidden="true" />
@@ -515,7 +513,7 @@ export const IamOverview: React.FC = () => {
                         href="/.well-known/jwks.json"
                         target="_blank"
                         rel="noopener noreferrer"
-                        style={{ fontSize: '0.75rem', color: 'var(--accent-color, #38bdf8)', textDecoration: 'none' }}
+                        style={{ fontSize: '0.75rem', color: 'var(--accent-color)', textDecoration: 'none' }}
                     >
                         Inspect /.well-known/jwks.json &rarr;
                     </a>
@@ -523,9 +521,9 @@ export const IamOverview: React.FC = () => {
             </div>
 
             {/* Cryptographic Keys & Audit Chain Row */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '1.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '1.5rem' }}>
                 {/* JWKS Details */}
-                <div className="glass-panel" style={{ padding: '1.5rem' }}>
+                <div className="glass-panel" style={{ padding: '1.5rem', minWidth: 0 }}>
                     <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <FaKey style={{ color: '#eab308' }} aria-hidden="true" />
                         <span>Public Key Store (JWKS)</span>
@@ -545,8 +543,8 @@ export const IamOverview: React.FC = () => {
                                     }}
                                 >
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                                        <span style={{ color: 'var(--accent-color, #38bdf8)', fontWeight: 600 }}>kid: {k.kid}</span>
-                                        <span style={{ color: '#22c55e' }}>{k.alg || 'EdDSA'}</span>
+                                        <span style={{ color: 'var(--accent-color)', fontWeight: 600 }}>kid: {k.kid}</span>
+                                        <span style={{ color: 'var(--success)' }}>{k.alg || 'EdDSA'}</span>
                                     </div>
                                     <div style={{ color: 'var(--text-secondary, #94a3b8)', wordBreak: 'break-all' }}>
                                         x: {k.x}
@@ -568,7 +566,7 @@ export const IamOverview: React.FC = () => {
                 <div className="glass-panel" style={{ padding: '1.5rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                         <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <FaShieldAlt style={{ color: '#22c55e' }} aria-hidden="true" />
+                            <FaShieldAlt style={{ color: 'var(--success)' }} aria-hidden="true" />
                             <span>SHA-256 Audit Chain Verifier</span>
                         </h3>
                         <button
@@ -591,14 +589,14 @@ export const IamOverview: React.FC = () => {
                             background: auditVerify.valid ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
                             border: `1px solid ${auditVerify.valid ? 'rgba(34, 197, 94, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`
                         }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: auditVerify.valid ? '#22c55e' : '#ef4444', marginBottom: '0.5rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: auditVerify.valid ? 'var(--success)' : 'var(--danger)', marginBottom: '0.5rem' }}>
                                 {auditVerify.valid ? <FaCheckCircle aria-hidden="true" /> : <FaExclamationTriangle aria-hidden="true" />}
                                 <span>{auditVerify.valid ? 'INTEGRITY VERIFIED: NO TAMPERING DETECTED' : 'INTEGRITY CHECK FAILED'}</span>
                             </div>
                             <div style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: 'var(--text-secondary, #94a3b8)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
                                 <span>Entries Verified: {auditVerify.verified_count}</span>
                                 {auditVerify.broken_link && (
-                                    <span style={{ color: '#ef4444' }}>
+                                    <span style={{ color: 'var(--danger)' }}>
                                         Broken link at record #{auditVerify.broken_link.record_index} (Log ID: {auditVerify.broken_link.log_id}): {auditVerify.broken_link.reason}
                                     </span>
                                 )}
@@ -616,7 +614,7 @@ export const IamOverview: React.FC = () => {
             <div className="glass-panel" style={{ padding: '1.5rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                     <h3 id={auditHeadingId} style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <FaHistory style={{ color: 'var(--accent-color, #38bdf8)' }} aria-hidden="true" />
+                        <FaHistory style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
                         <span>Korgan Audit Events</span>
                     </h3>
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #94a3b8)' }}>

@@ -171,11 +171,11 @@ export default function Setup() {
         if (/[0-9]/.test(pass)) score += 1; else hints.push('Digit (0-9)');
         if (/[^A-Za-z0-9]/.test(pass)) score += 1; else hints.push('Special character (!@#$%^&*)');
 
-        if (score <= 1) return { score: 1, label: 'Very Weak', color: '#ef4444', percent: 20, hints };
+        if (score <= 1) return { score: 1, label: 'Very Weak', color: 'var(--danger)', percent: 20, hints };
         if (score === 2) return { score: 2, label: 'Weak', color: '#f97316', percent: 40, hints };
         if (score === 3 || score === 4) return { score: 3, label: 'Fair', color: '#eab308', percent: 65, hints };
-        if (score === 5) return { score: 4, label: 'Strong', color: '#22c55e', percent: 85, hints };
-        return { score: 5, label: 'Very Strong', color: '#10b981', percent: 100, hints: [] };
+        if (score === 5) return { score: 4, label: 'Strong', color: 'var(--success)', percent: 85, hints };
+        return { score: 5, label: 'Very Strong', color: 'var(--success)', percent: 100, hints: [] };
     };
 
     const passStrength = getPasswordStrength(password);
@@ -300,8 +300,7 @@ export default function Setup() {
                                             height: '100%',
                                             background: passStrength.color,
                                             borderRadius: '3px',
-                                            transition: 'width 0.3s ease, background 0.3s ease',
-                                            boxShadow: `0 0 8px ${passStrength.color}`
+                                            transition: 'width 0.3s ease, background 0.3s ease'
                                         }} />
                                     </div>
                                     {passStrength.hints.length > 0 && (
@@ -340,7 +339,7 @@ export default function Setup() {
                             lineHeight: 1.5,
                             textAlign: 'left'
                         }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'bold', marginBottom: '0.4rem', color: '#ef4444' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'bold', marginBottom: '0.4rem', color: 'var(--danger)' }}>
                                 <FaExclamationTriangle style={{ fontSize: '1.1rem', flexShrink: 0 }} />
                                 <span>CRITICAL SECURITY RULE</span>
                             </div>
@@ -358,7 +357,7 @@ export default function Setup() {
                                     <div style={{ background: 'white', padding: '10px', borderRadius: '12px', display: 'inline-block', marginBottom: '0.75rem' }}>
                                         <img src={`data:image/png;base64,${qr}`} alt="QR Code" style={{ display: 'block' }} />
                                     </div>
-                                    <div style={{ fontFamily: 'monospace', background: 'rgba(0,0,0,0.35)', padding: '0.5rem', borderRadius: '6px', fontSize: '0.85rem', color: '#fbbf24', letterSpacing: '0.05em' }}>
+                                    <div style={{ fontFamily: 'monospace', background: 'rgba(0,0,0,0.35)', padding: '0.5rem', borderRadius: '6px', fontSize: '0.85rem', color: 'var(--warning)', letterSpacing: '0.05em' }}>
                                         {secret}
                                     </div>
                                 </>

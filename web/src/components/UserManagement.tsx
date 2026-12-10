@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
 import {
   FaUsers,
   FaUserPlus,
@@ -12,11 +12,87 @@ import {
   FaLock,
   FaUnlock,
   FaSearch,
-  FaUserCog
+  FaUserCog,
+  FaLayerGroup,
+  FaPlus
 } from 'react-icons/fa';
 import type { User, UserRole } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+
+interface NativeModalProps {
+  open: boolean;
+  onClose: () => void;
+  title?: React.ReactNode;
+  titleColor?: string;
+  maxWidth?: number;
+  disabled?: boolean;
+  children: React.ReactNode;
+}
+
+const NativeModal: React.FC<NativeModalProps> = ({
+  open,
+  onClose,
+  title,
+  titleColor = 'var(--text-primary)',
+  maxWidth = 420,
+  disabled = false,
+  children,
+}) => {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (open && !dlg.open) {
+      dlg.showModal();
+    } else if (!open && dlg.open) {
+      dlg.close();
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="korgan-modal"
+      aria-labelledby={title ? titleId : undefined}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!disabled) onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current && !disabled) onClose();
+      }}
+      style={{
+        width: `min(92vw, ${maxWidth}px)`,
+        padding: '1.5rem',
+        background: 'var(--surface-1)',
+        borderColor: titleColor === 'var(--danger)' ? 'rgba(217, 130, 130, 0.35)' : undefined,
+      }}
+    >
+      {title && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem' }}>
+          <h3 id={titleId} style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: titleColor }}>
+            {title}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={disabled}
+            aria-label="Close dialog"
+            style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.25rem' }}
+          >
+            <FaTimes />
+          </button>
+        </div>
+      )}
+      {children}
+    </dialog>
+  );
+};
 
 interface SystemUser {
   username: string;
@@ -36,8 +112,12 @@ interface SystemGroup {
   members: string[];
 }
 
+const PROTECTED_SYSTEM_GROUPS = new Set([
+  'root', 'sudo', 'wheel', 'shadow', 'adm', 'tty', 'disk', 'bin', 'sys', 'daemon', 'staff', 'users', 'docker'
+]);
+
 export const UserManagement: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'panel' | 'system'>('panel');
+  const [activeTab, setActiveTab] = useState<'panel' | 'system' | 'groups'>('panel');
 
   // WADM Panel Users state
   const [users, setUsers] = useState<User[]>([]);
@@ -67,6 +147,12 @@ export const UserManagement: React.FC = () => {
   const [showCreateSysUserModal, setShowCreateSysUserModal] = useState<boolean>(false);
   const [showEditSysUserModal, setShowEditSysUserModal] = useState<SystemUser | null>(null);
   const [deleteConfirmSysUser, setDeleteConfirmSysUser] = useState<SystemUser | null>(null);
+
+  // Linux System Groups state
+  const [groupSearch, setGroupSearch] = useState<string>('');
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState<boolean>(false);
+  const [newGroupName, setNewGroupName] = useState<string>('');
+  const [deleteConfirmGroup, setDeleteConfirmGroup] = useState<SystemGroup | null>(null);
 
   // Form states for System Users
   const [sysUsername, setSysUsername] = useState<string>('');
@@ -348,15 +434,71 @@ export const UserManagement: React.FC = () => {
     }
   };
 
+  const handleCreateSystemGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) {
+      addToast('Group name is required', 'warning');
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      const res = await fetch('/api/system/groups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newGroupName.trim() })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        addToast(data.message || `Group '${newGroupName}' created`, 'success');
+        setShowCreateGroupModal(false);
+        setNewGroupName('');
+        fetchSystemUsers();
+      } else {
+        throw new Error(data.error || 'Failed to create system group');
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to create system group', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteSystemGroup = async () => {
+    if (!deleteConfirmGroup) return;
+
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/system/groups/${encodeURIComponent(deleteConfirmGroup.name)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (res.ok) {
+        addToast(data.message || `Group '${deleteConfirmGroup.name}' deleted`, 'success');
+        setDeleteConfirmGroup(null);
+        fetchSystemUsers();
+      } else {
+        throw new Error(data.error || 'Failed to delete system group');
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to delete system group', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const getRoleBadge = (role: UserRole) => {
-    let color = '#38bdf8';
-    let bg = 'rgba(56, 189, 248, 0.15)';
+    let color = 'var(--accent-color)';
+    let bg = 'rgba(122, 162, 196, 0.14)';
+    let border = 'rgba(122, 162, 196, 0.3)';
     if (role === 'admin') {
-      color = '#f87171';
-      bg = 'rgba(248, 113, 113, 0.15)';
+      color = 'var(--danger)';
+      bg = 'rgba(217, 130, 130, 0.14)';
+      border = 'rgba(217, 130, 130, 0.3)';
     } else if (role === 'operator') {
-      color = '#fbbf24';
-      bg = 'rgba(251, 191, 36, 0.15)';
+      color = 'var(--warning)';
+      bg = 'rgba(217, 181, 116, 0.14)';
+      border = 'rgba(217, 181, 116, 0.3)';
     }
     return (
       <span style={{
@@ -367,8 +509,8 @@ export const UserManagement: React.FC = () => {
         textTransform: 'uppercase',
         letterSpacing: '0.05em',
         background: bg,
-        color: color,
-        border: `1px solid ${color}40`,
+        color,
+        border: `1px solid ${border}`,
       }}>
         {role}
       </span>
@@ -382,6 +524,12 @@ export const UserManagement: React.FC = () => {
       return u.username.toLowerCase().includes(s) || u.comment.toLowerCase().includes(s) || u.shell.toLowerCase().includes(s);
     }
     return true;
+  });
+
+  const filteredSystemGroups = systemGroups.filter(g => {
+    if (!groupSearch.trim()) return true;
+    const s = groupSearch.toLowerCase();
+    return g.name.toLowerCase().includes(s) || String(g.gid).includes(s) || g.members.some(m => m.toLowerCase().includes(s));
   });
 
 
@@ -407,7 +555,7 @@ export const UserManagement: React.FC = () => {
               disabled={loading || systemLoading}
               style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.8rem' }}
             >
-              <FaSync className={loading || systemLoading ? 'animate-spin' : ''} /> Yenile
+              <FaSync className={loading || systemLoading ? 'animate-spin' : ''} /> Refresh
             </button>
             {activeTab === 'panel' ? (
               <button
@@ -417,7 +565,7 @@ export const UserManagement: React.FC = () => {
               >
                 <FaUserPlus /> Add Panel User
               </button>
-            ) : (
+            ) : activeTab === 'system' ? (
               <button
                 className="btn-primary"
                 onClick={() => setShowCreateSysUserModal(true)}
@@ -425,12 +573,20 @@ export const UserManagement: React.FC = () => {
               >
                 <FaUserPlus /> Add Linux User
               </button>
+            ) : (
+              <button
+                className="btn-primary"
+                onClick={() => setShowCreateGroupModal(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
+              >
+                <FaPlus /> Add Linux Group
+              </button>
             )}
           </div>
         </div>
 
         {/* Tab Switcher */}
-        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.5rem', flexWrap: 'wrap' }}>
           <button
             onClick={() => setActiveTab('panel')}
             style={{
@@ -443,8 +599,8 @@ export const UserManagement: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
-              background: activeTab === 'panel' ? 'var(--accent-color)' : 'transparent',
-              color: activeTab === 'panel' ? '#fff' : 'var(--text-secondary)',
+              background: activeTab === 'panel' ? 'var(--accent-solid)' : 'transparent',
+              color: activeTab === 'panel' ? '#f8fafc' : 'var(--text-secondary)',
               transition: 'all 0.2s'
             }}
           >
@@ -462,12 +618,31 @@ export const UserManagement: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
-              background: activeTab === 'system' ? 'var(--accent-color)' : 'transparent',
-              color: activeTab === 'system' ? '#fff' : 'var(--text-secondary)',
+              background: activeTab === 'system' ? 'var(--accent-solid)' : 'transparent',
+              color: activeTab === 'system' ? '#f8fafc' : 'var(--text-secondary)',
               transition: 'all 0.2s'
             }}
           >
-            <FaTerminal /> Linux System Users ({systemUsers.length}) {systemGroups.length > 0 && `• ${systemGroups.length} Groups`}
+            <FaTerminal /> Linux System Users ({systemUsers.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('groups')}
+            style={{
+              padding: '0.5rem 1.25rem',
+              borderRadius: '8px',
+              border: 'none',
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: '0.9rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              background: activeTab === 'groups' ? 'var(--accent-solid)' : 'transparent',
+              color: activeTab === 'groups' ? '#f8fafc' : 'var(--text-secondary)',
+              transition: 'all 0.2s'
+            }}
+          >
+            <FaLayerGroup /> Linux Groups ({systemGroups.length})
           </button>
         </div>
       </div>
@@ -520,7 +695,7 @@ export const UserManagement: React.FC = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                             <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{u.username}</span>
                             {isCurrent && (
-                              <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8' }}>
+                              <span style={{ fontSize: '0.7rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.2)', color: 'var(--accent-color)' }}>
                                 You (Active)
                               </span>
                             )}
@@ -560,8 +735,8 @@ export const UserManagement: React.FC = () => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 gap: '0.3rem',
-                                color: isCurrent ? 'var(--text-secondary)' : '#ef4444',
-                                borderColor: isCurrent ? undefined : 'rgba(239, 68, 68, 0.3)',
+                                color: isCurrent ? 'var(--text-secondary)' : 'var(--danger)',
+                                borderColor: isCurrent ? undefined : 'rgba(217, 130, 130, 0.3)',
                                 opacity: isCurrent ? 0.4 : 1,
                                 cursor: isCurrent ? 'not-allowed' : 'pointer'
                               }}
@@ -657,7 +832,7 @@ export const UserManagement: React.FC = () => {
                       >
                         <td style={{ padding: '0.75rem 1rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <span style={{ fontWeight: 600, color: isRoot ? '#f87171' : 'var(--text-primary)' }}>
+                            <span style={{ fontWeight: 600, color: isRoot ? 'var(--danger)' : 'var(--text-primary)' }}>
                               {su.username}
                             </span>
                             {su.comment && (
@@ -677,7 +852,7 @@ export const UserManagement: React.FC = () => {
                           <span style={{
                             padding: '2px 6px', borderRadius: '4px',
                             background: su.shell.includes('nologin') ? 'rgba(239, 68, 68, 0.1)' : 'rgba(56, 189, 248, 0.1)',
-                            color: su.shell.includes('nologin') ? 'var(--text-secondary)' : '#38bdf8'
+                            color: su.shell.includes('nologin') ? 'var(--text-secondary)' : 'var(--accent-color)'
                           }}>
                             {su.shell}
                           </span>
@@ -704,11 +879,11 @@ export const UserManagement: React.FC = () => {
                         </td>
                         <td style={{ padding: '0.75rem 1rem' }}>
                           {su.is_locked ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#f87171', fontSize: '0.75rem' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: 'var(--danger)', fontSize: '0.75rem' }}>
                               <FaLock /> Locked
                             </span>
                           ) : (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#34d399', fontSize: '0.75rem' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: 'var(--success)', fontSize: '0.75rem' }}>
                               <FaUnlock /> Active
                             </span>
                           )}
@@ -739,7 +914,7 @@ export const UserManagement: React.FC = () => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 gap: '0.3rem',
-                                color: isRoot ? 'var(--text-secondary)' : '#ef4444',
+                                color: isRoot ? 'var(--text-secondary)' : 'var(--danger)',
                                 opacity: isRoot ? 0.4 : 1,
                                 cursor: isRoot ? 'not-allowed' : 'pointer'
                               }}
@@ -759,357 +934,473 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
-      {/* CREATE PANEL USER MODAL */}
-      {showCreateModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '400px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Add New Panel User</h3>
-              <button onClick={() => setShowCreateModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <FaTimes />
-              </button>
+      {/* TAB 3: LINUX SYSTEM GROUPS */}
+      {activeTab === 'groups' && (
+        <div className="glass-panel" style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRadius: '12px', overflow: 'hidden' }}>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            padding: '0.75rem 1rem', borderBottom: '1px solid var(--glass-border)',
+            background: 'rgba(0,0,0,0.15)', flexWrap: 'wrap', gap: '0.75rem'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(255,255,255,0.05)', borderRadius: '6px', padding: '0.3rem 0.75rem', width: '280px' }}>
+              <FaSearch style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }} />
+              <input
+                type="text"
+                placeholder="Search Linux groups or members..."
+                value={groupSearch}
+                onChange={e => setGroupSearch(e.target.value)}
+                style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: '0.85rem', width: '100%', outline: 'none' }}
+              />
             </div>
-            <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Username</label>
-                <input
-                  type="text"
-                  required
-                  value={createUsername}
-                  onChange={(e) => setCreateUsername(e.target.value)}
-                  placeholder="e.g. alice"
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Password</label>
-                <input
-                  type="password"
-                  required
-                  value={createPassword}
-                  onChange={(e) => setCreatePassword(e.target.value)}
-                  minLength={12}
-                  placeholder="At least 12 characters..."
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Role</label>
-                <select
-                  value={createRole}
-                  onChange={(e) => setCreateRole(e.target.value as UserRole)}
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                >
-                  <option value="viewer" style={{ background: '#1e293b' }}>Viewer (Read-only)</option>
-                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Services, Docker, Backups)</option>
-                  <option value="admin" style={{ background: '#1e293b' }}>Admin (Full access, Terminal, Firewall)</option>
-                </select>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowCreateModal(false)} disabled={actionLoading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={actionLoading}>
-                  {actionLoading ? 'Creating...' : 'Create Account'}
-                </button>
-              </div>
-            </form>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              Showing: <strong>{filteredSystemGroups.length}</strong> / {systemGroups.length}
+            </span>
+          </div>
+
+          <div style={{ overflowX: 'auto', flex: 1 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--glass-border)', background: 'rgba(255, 255, 255, 0.02)' }}>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Group Name</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>GID</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Members</th>
+                  <th style={{ padding: '0.75rem 1rem', color: 'var(--text-secondary)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {systemLoading ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>
+                      <FaSync className="animate-spin" style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }} />
+                      <div>Scanning Linux groups...</div>
+                    </td>
+                  </tr>
+                ) : filteredSystemGroups.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>
+                      No Linux groups match the filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSystemGroups.map((grp) => {
+                    const isProtected = PROTECTED_SYSTEM_GROUPS.has(grp.name);
+                    return (
+                      <tr key={grp.name} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
+                        <td style={{ padding: '0.75rem 1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {grp.name}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', fontFamily: 'monospace', color: 'var(--text-secondary)' }}>
+                          {grp.gid}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
+                            {grp.members.length > 0 ? grp.members.map(m => (
+                              <span key={m} style={{ fontSize: '0.72rem', padding: '1px 6px', borderRadius: '3px', background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>
+                                {m}
+                              </span>
+                            )) : <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>-</span>}
+                          </div>
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
+                          <button
+                            className="btn-secondary"
+                            disabled={isProtected}
+                            onClick={() => setDeleteConfirmGroup(grp)}
+                            style={{
+                              padding: '0.35rem 0.6rem',
+                              fontSize: '0.75rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              color: isProtected ? 'var(--text-secondary)' : 'var(--danger)',
+                              opacity: isProtected ? 0.4 : 1,
+                              cursor: isProtected ? 'not-allowed' : 'pointer'
+                            }}
+                            title={isProtected ? 'Protected system group cannot be deleted' : 'Delete Group'}
+                          >
+                            <FaTrash />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
+
+      {/* CREATE PANEL USER MODAL */}
+      <NativeModal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title="Add New Panel User"
+        maxWidth={400}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Username</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={createUsername}
+              onChange={(e) => setCreateUsername(e.target.value)}
+              placeholder="e.g. alice"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Password</label>
+            <input
+              type="password"
+              required
+              value={createPassword}
+              onChange={(e) => setCreatePassword(e.target.value)}
+              minLength={12}
+              placeholder="At least 12 characters..."
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Role</label>
+            <select
+              value={createRole}
+              onChange={(e) => setCreateRole(e.target.value as UserRole)}
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            >
+              <option value="viewer">Viewer (Read-only)</option>
+              <option value="operator">Operator (Services, Docker, Backups)</option>
+              <option value="admin">Admin (Full access, Terminal, Firewall)</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowCreateModal(false)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Creating...' : 'Create Account'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
 
       {/* CREATE LINUX SYSTEM USER MODAL */}
-      {showCreateSysUserModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '440px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Add New Linux System User</h3>
-              <button onClick={() => setShowCreateSysUserModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <FaTimes />
-              </button>
-            </div>
-            <form onSubmit={handleCreateSystemUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Username</label>
-                <input
-                  type="text"
-                  required
-                  value={sysUsername}
-                  onChange={(e) => setSysUsername(e.target.value)}
-                  placeholder="e.g. alice"
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Password (optional)</label>
-                <input
-                  type="password"
-                  value={sysPassword}
-                  onChange={(e) => setSysPassword(e.target.value)}
-                  placeholder="User password..."
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Login Shell</label>
-                <select
-                  value={sysShell}
-                  onChange={(e) => setSysShell(e.target.value)}
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                >
-                  <option value="/bin/bash" style={{ background: '#1e293b' }}>/bin/bash (Standart)</option>
-                  <option value="/bin/zsh" style={{ background: '#1e293b' }}>/bin/zsh</option>
-                  <option value="/bin/sh" style={{ background: '#1e293b' }}>/bin/sh</option>
-                  <option value="/usr/bin/nologin" style={{ background: '#1e293b' }}>/usr/bin/nologin (Service account / no shell)</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Secondary Groups (comma-separated)</label>
-                <input
-                  type="text"
-                  value={sysGroups}
-                  onChange={(e) => setSysGroups(e.target.value)}
-                  placeholder="e.g. sudo,docker,wheel"
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={sysCreateHome}
-                  onChange={e => setSysCreateHome(e.target.checked)}
-                />
-                /home/{sysUsername || 'user'} automatically create the home directory (-m)
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowCreateSysUserModal(false)} disabled={actionLoading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={actionLoading}>
-                  {actionLoading ? 'Adding...' : 'Add User to System'}
-                </button>
-              </div>
-            </form>
+      <NativeModal
+        open={showCreateSysUserModal}
+        onClose={() => setShowCreateSysUserModal(false)}
+        title="Add New Linux System User"
+        maxWidth={440}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleCreateSystemUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Username</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={sysUsername}
+              onChange={(e) => setSysUsername(e.target.value)}
+              placeholder="e.g. alice"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
           </div>
-        </div>
-      )}
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Password (optional)</label>
+            <input
+              type="password"
+              value={sysPassword}
+              onChange={(e) => setSysPassword(e.target.value)}
+              placeholder="User password..."
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Login Shell</label>
+            <select
+              value={sysShell}
+              onChange={(e) => setSysShell(e.target.value)}
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            >
+              <option value="/bin/bash">/bin/bash (Standard)</option>
+              <option value="/bin/zsh">/bin/zsh</option>
+              <option value="/bin/sh">/bin/sh</option>
+              <option value="/usr/bin/nologin">/usr/bin/nologin (Service account / no shell)</option>
+            </select>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Secondary Groups (comma-separated)</label>
+            <input
+              type="text"
+              value={sysGroups}
+              onChange={(e) => setSysGroups(e.target.value)}
+              placeholder="e.g. sudo,docker,wheel"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={sysCreateHome}
+              onChange={e => setSysCreateHome(e.target.checked)}
+            />
+            /home/{sysUsername || 'user'} automatically create the home directory (-m)
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowCreateSysUserModal(false)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Adding...' : 'Add User to System'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
 
       {/* EDIT LINUX SYSTEM USER MODAL */}
-      {showEditSysUserModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '440px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>
-                Edit User: {showEditSysUserModal.username}
-              </h3>
-              <button onClick={() => setShowEditSysUserModal(null)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <FaTimes />
-              </button>
-            </div>
-            <form onSubmit={handleEditSystemUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Shell</label>
-                <select
-                  value={editSysShell}
-                  onChange={(e) => setEditSysShell(e.target.value)}
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                >
-                  <option value="/bin/bash" style={{ background: '#1e293b' }}>/bin/bash</option>
-                  <option value="/bin/zsh" style={{ background: '#1e293b' }}>/bin/zsh</option>
-                  <option value="/bin/sh" style={{ background: '#1e293b' }}>/bin/sh</option>
-                  <option value="/usr/bin/nologin" style={{ background: '#1e293b' }}>/usr/bin/nologin</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Groups (comma-separated)</label>
-                <input
-                  type="text"
-                  value={editSysGroups}
-                  onChange={(e) => setEditSysGroups(e.target.value)}
-                  placeholder="e.g. sudo,docker"
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Set New Password (optional)</label>
-                <input
-                  type="password"
-                  value={editSysPassword}
-                  onChange={(e) => setEditSysPassword(e.target.value)}
-                  placeholder="Enter a new password to change it..."
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={editSysLocked}
-                  onChange={e => setEditSysLocked(e.target.checked)}
-                />
-                Lock account (block login)
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowEditSysUserModal(null)} disabled={actionLoading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={actionLoading}>
-                  {actionLoading ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
+      <NativeModal
+        open={Boolean(showEditSysUserModal)}
+        onClose={() => setShowEditSysUserModal(null)}
+        title={showEditSysUserModal ? `Edit User: ${showEditSysUserModal.username}` : undefined}
+        maxWidth={440}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleEditSystemUser} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Shell</label>
+            <select
+              value={editSysShell}
+              onChange={(e) => setEditSysShell(e.target.value)}
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            >
+              <option value="/bin/bash">/bin/bash</option>
+              <option value="/bin/zsh">/bin/zsh</option>
+              <option value="/bin/sh">/bin/sh</option>
+              <option value="/usr/bin/nologin">/usr/bin/nologin</option>
+            </select>
           </div>
-        </div>
-      )}
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Groups (comma-separated)</label>
+            <input
+              type="text"
+              value={editSysGroups}
+              onChange={(e) => setEditSysGroups(e.target.value)}
+              placeholder="e.g. sudo,docker"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Set New Password (optional)</label>
+            <input
+              type="password"
+              value={editSysPassword}
+              onChange={(e) => setEditSysPassword(e.target.value)}
+              placeholder="Enter a new password to change it..."
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={editSysLocked}
+              onChange={e => setEditSysLocked(e.target.checked)}
+            />
+            Lock account (block login)
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowEditSysUserModal(null)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
 
       {/* DELETE LINUX SYSTEM USER MODAL */}
-      {deleteConfirmSysUser && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '400px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#ef4444' }}>Delete System User</h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '1rem 0' }}>
-              <strong style={{ color: '#fff' }}>{deleteConfirmSysUser.username}</strong> and its home directory will be permanently deleted. Are you sure?
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-              <button className="btn-secondary" onClick={() => setDeleteConfirmSysUser(null)} disabled={actionLoading}>
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                onClick={handleDeleteSystemUser}
-                disabled={actionLoading}
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
-              >
-                {actionLoading ? 'Deleting...' : 'Delete User'}
-              </button>
-            </div>
-          </div>
+      <NativeModal
+        open={Boolean(deleteConfirmSysUser)}
+        onClose={() => setDeleteConfirmSysUser(null)}
+        title="Delete System User"
+        titleColor="var(--danger)"
+        maxWidth={400}
+        disabled={actionLoading}
+      >
+        <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0 0 1.25rem 0', lineHeight: 1.5 }}>
+          <strong style={{ color: 'var(--text-primary)' }}>{deleteConfirmSysUser?.username}</strong> and its home directory will be permanently deleted. Are you sure?
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+          <button type="button" autoFocus className="btn-secondary" onClick={() => setDeleteConfirmSysUser(null)} disabled={actionLoading}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-primary danger"
+            onClick={handleDeleteSystemUser}
+            disabled={actionLoading}
+            style={{ background: 'var(--danger-solid)', borderColor: 'var(--danger-solid)', color: '#f8fafc', textShadow: 'none' }}
+          >
+            {actionLoading ? 'Deleting...' : 'Delete User'}
+          </button>
         </div>
-      )}
+      </NativeModal>
 
       {/* Change Role Modal (Panel) */}
-      {showRoleModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '380px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Update Role: {showRoleModal.username}</h3>
-              <button onClick={() => setShowRoleModal(null)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <FaTimes />
-              </button>
-            </div>
-            <form onSubmit={handleUpdateRole} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Select Role</label>
-                <select
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as UserRole)}
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                >
-                  <option value="viewer" style={{ background: '#1e293b' }}>Viewer (Read-only)</option>
-                  <option value="operator" style={{ background: '#1e293b' }}>Operator (Services, Docker, Backups)</option>
-                  <option value="admin" style={{ background: '#1e293b' }}>Admin (Full Access)</option>
-                </select>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowRoleModal(null)} disabled={actionLoading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={actionLoading}>
-                  {actionLoading ? 'Saving...' : 'Update Role'}
-                </button>
-              </div>
-            </form>
+      <NativeModal
+        open={Boolean(showRoleModal)}
+        onClose={() => setShowRoleModal(null)}
+        title={showRoleModal ? `Update Role: ${showRoleModal.username}` : undefined}
+        maxWidth={380}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleUpdateRole} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Select Role</label>
+            <select
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value as UserRole)}
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            >
+              <option value="viewer">Viewer (Read-only)</option>
+              <option value="operator">Operator (Services, Docker, Backups)</option>
+              <option value="admin">Admin (Full Access)</option>
+            </select>
           </div>
-        </div>
-      )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowRoleModal(null)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Saving...' : 'Update Role'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
 
       {/* Reset Password Modal (Panel) */}
-      {showPasswordModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '380px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Reset Password: {showPasswordModal.username}</h3>
-              <button onClick={() => setShowPasswordModal(null)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                <FaTimes />
-              </button>
-            </div>
-            <form onSubmit={handleUpdatePassword} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>New Password</label>
-                <input
-                  type="password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  minLength={12}
-                  placeholder="At least 12 characters..."
-                  style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--glass-border)', color: '#fff' }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowPasswordModal(null)} disabled={actionLoading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={actionLoading}>
-                  {actionLoading ? 'Saving...' : 'Update Password'}
-                </button>
-              </div>
-            </form>
+      <NativeModal
+        open={Boolean(showPasswordModal)}
+        onClose={() => setShowPasswordModal(null)}
+        title={showPasswordModal ? `Reset Password: ${showPasswordModal.username}` : undefined}
+        maxWidth={380}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleUpdatePassword} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>New Password</label>
+            <input
+              type="password"
+              required
+              autoFocus
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              minLength={12}
+              placeholder="At least 12 characters..."
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
           </div>
-        </div>
-      )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowPasswordModal(null)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Saving...' : 'Update Password'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
 
       {/* Delete Confirmation Modal (Panel) */}
-      {deleteConfirmUser && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
-        }}>
-          <div className="glass-panel" style={{ width: '380px', maxWidth: '90%', borderRadius: '12px', padding: '1.5rem', background: '#0f172a' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#ef4444' }}>Delete Panel Account</h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '1rem 0' }}>
-              <strong style={{ color: '#fff' }}>{deleteConfirmUser.username}</strong> will be permanently deleted. Are you sure?
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-              <button className="btn-secondary" onClick={() => setDeleteConfirmUser(null)} disabled={actionLoading}>
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                onClick={handleDeleteUser}
-                disabled={actionLoading}
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
-              >
-                {actionLoading ? 'Deleting...' : 'Delete User'}
-              </button>
-            </div>
-          </div>
+      <NativeModal
+        open={Boolean(deleteConfirmUser)}
+        onClose={() => setDeleteConfirmUser(null)}
+        title="Delete Panel Account"
+        titleColor="var(--danger)"
+        maxWidth={380}
+        disabled={actionLoading}
+      >
+        <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0 0 1.25rem 0', lineHeight: 1.5 }}>
+          <strong style={{ color: 'var(--text-primary)' }}>{deleteConfirmUser?.username}</strong> will be permanently deleted. Are you sure?
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+          <button type="button" autoFocus className="btn-secondary" onClick={() => setDeleteConfirmUser(null)} disabled={actionLoading}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-primary danger"
+            onClick={handleDeleteUser}
+            disabled={actionLoading}
+            style={{ background: 'var(--danger-solid)', borderColor: 'var(--danger-solid)', color: '#f8fafc', textShadow: 'none' }}
+          >
+            {actionLoading ? 'Deleting...' : 'Delete User'}
+          </button>
         </div>
-      )}
+      </NativeModal>
+
+      {/* CREATE LINUX GROUP MODAL */}
+      <NativeModal
+        open={showCreateGroupModal}
+        onClose={() => setShowCreateGroupModal(false)}
+        title="Create Linux Group"
+        maxWidth={380}
+        disabled={actionLoading}
+      >
+        <form onSubmit={handleCreateSystemGroup} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Group Name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="e.g. developers"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn-secondary" onClick={() => setShowCreateGroupModal(false)} disabled={actionLoading}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={actionLoading}>
+              {actionLoading ? 'Creating...' : 'Create Group'}
+            </button>
+          </div>
+        </form>
+      </NativeModal>
+
+      {/* DELETE LINUX GROUP MODAL */}
+      <NativeModal
+        open={Boolean(deleteConfirmGroup)}
+        onClose={() => setDeleteConfirmGroup(null)}
+        title="Delete Linux Group"
+        titleColor="var(--danger)"
+        maxWidth={400}
+        disabled={actionLoading}
+      >
+        <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0 0 1.25rem 0', lineHeight: 1.5 }}>
+          Group <strong style={{ color: 'var(--text-primary)' }}>{deleteConfirmGroup?.name}</strong> (GID {deleteConfirmGroup?.gid}) will be permanently deleted. Are you sure?
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+          <button type="button" autoFocus className="btn-secondary" onClick={() => setDeleteConfirmGroup(null)} disabled={actionLoading}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-primary danger"
+            onClick={handleDeleteSystemGroup}
+            disabled={actionLoading}
+            style={{ background: 'var(--danger-solid)', borderColor: 'var(--danger-solid)', color: '#f8fafc', textShadow: 'none' }}
+          >
+            {actionLoading ? 'Deleting...' : 'Delete Group'}
+          </button>
+        </div>
+      </NativeModal>
     </div>
   );
 };

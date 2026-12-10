@@ -81,7 +81,7 @@ export const AuditLogs: React.FC = () => {
           fontSize: '0.75rem',
           fontWeight: 600,
           background: 'rgba(34, 197, 94, 0.15)',
-          color: '#22c55e',
+          color: 'var(--success)',
           border: '1px solid rgba(34, 197, 94, 0.3)'
         }}>
           <FaCheckCircle style={{ fontSize: '0.7rem' }} /> SUCCESS
@@ -98,7 +98,7 @@ export const AuditLogs: React.FC = () => {
           fontSize: '0.75rem',
           fontWeight: 600,
           background: 'rgba(239, 68, 68, 0.2)',
-          color: '#ef4444',
+          color: 'var(--danger)',
           border: '1px solid rgba(239, 68, 68, 0.4)'
         }}>
           <FaBan style={{ fontSize: '0.7rem' }} /> DENIED
@@ -115,7 +115,7 @@ export const AuditLogs: React.FC = () => {
           fontSize: '0.75rem',
           fontWeight: 600,
           background: 'rgba(245, 158, 11, 0.15)',
-          color: '#f59e0b',
+          color: 'var(--warning)',
           border: '1px solid rgba(245, 158, 11, 0.3)'
         }}>
           <FaTimesCircle style={{ fontSize: '0.7rem' }} /> {status}
@@ -130,10 +130,10 @@ export const AuditLogs: React.FC = () => {
     let color = '#94a3b8';
     if (r === 'admin') {
       bg = 'rgba(239, 68, 68, 0.15)';
-      color = '#f87171';
+      color = 'var(--danger)';
     } else if (r === 'operator') {
       bg = 'rgba(56, 189, 248, 0.15)';
-      color = '#38bdf8';
+      color = 'var(--accent-color)';
     } else if (r === 'viewer') {
       bg = 'rgba(168, 85, 247, 0.15)';
       color = '#c084fc';
@@ -360,7 +360,7 @@ export const AuditLogs: React.FC = () => {
                         padding: '2px 6px',
                         borderRadius: '4px',
                         fontSize: '0.8rem',
-                        color: '#38bdf8'
+                        color: 'var(--accent-color)'
                       }}>
                         {entry.action}
                       </code>

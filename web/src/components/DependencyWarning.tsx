@@ -25,7 +25,7 @@ export function DependencyWarning() {
     if (missing.length === 0) return null;
 
     return (
-        <div style={{ position: 'fixed', bottom: '2rem', right: '2rem', zIndex: 900 }}>
+        <div style={{ position: 'fixed', bottom: '1.25rem', right: '1.25rem', zIndex: 900 }}>
             {isOpen ? (
                 <div className="glass-panel" style={{ width: '300px', padding: '1.5rem', boxShadow: '0 10px 30px rgba(0,0,0,0.5)', border: critical ? '1px solid var(--danger)' : '1px solid var(--warning)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
@@ -56,36 +56,26 @@ export function DependencyWarning() {
                 </div>
             ) : (
                 <button
+                    type="button"
                     onClick={() => setIsOpen(true)}
                     style={{
-                        width: '56px',
-                        height: '56px',
+                        width: '44px',
+                        height: '44px',
                         borderRadius: '50%',
-                        background: critical ? 'var(--danger)' : 'var(--warning)',
-                        border: 'none',
-                        color: 'white', // Icon color
-                        fontSize: '1.5rem',
+                        background: 'var(--surface-2)',
+                        border: critical ? '1px solid var(--danger)' : '1px solid var(--warning)',
+                        color: critical ? 'var(--danger)' : 'var(--warning)',
+                        fontSize: '1.15rem',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                        animation: critical ? 'pulse 2s infinite' : 'none'
+                        boxShadow: '0 4px 12px rgba(0,0,0,0.35)'
                     }}
                     title={`${missing.length} Missing Dependencies`}
                 >
                     <FaExclamationTriangle />
                 </button>
-            )}
-            {critical && !isOpen && (
-                <style dangerouslySetInnerHTML={{
-                    __html: `
-                    @keyframes pulse {
-                        0% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.7); }
-                        70% { box-shadow: 0 0 0 15px rgba(248, 113, 113, 0); }
-                        100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
-                    }
-                 `}} />
             )}
         </div>
     );

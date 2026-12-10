@@ -24,11 +24,11 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
     const isMaster = activeNode === null;
 
     const getNodeStatusColor = (status?: string) => {
-        if (!status) return 'var(--success, #22c55e)';
+        if (!status) return 'var(--success)';
         switch (status) {
-            case 'online': return 'var(--success, #22c55e)';
-            case 'offline': return 'var(--danger, #ef4444)';
-            default: return 'var(--warning, #f59e0b)';
+            case 'online': return 'var(--success)';
+            case 'offline': return 'var(--danger)';
+            default: return 'var(--warning)';
         }
     };
 
@@ -53,7 +53,7 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                 }}
                 title="Switch active node or cluster server"
             >
-                <FaServer style={{ color: 'var(--accent-color, #38bdf8)', fontSize: '0.9rem' }} />
+                <FaServer style={{ color: 'var(--accent-color)', fontSize: '0.9rem' }} />
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                         <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>
@@ -62,7 +62,7 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                         <FaCircle
                             style={{
                                 fontSize: '0.45rem',
-                                color: isMaster ? 'var(--success, #22c55e)' : getNodeStatusColor(activeNode.status),
+                                color: isMaster ? 'var(--success)' : getNodeStatusColor(activeNode.status),
                             }}
                         />
                     </div>
@@ -92,11 +92,10 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                         maxWidth: '320px',
                         maxHeight: '380px',
                         overflowY: 'auto',
-                        borderRadius: '12px',
-                        border: '1px solid var(--glass-border, rgba(255,255,255,0.15))',
-                        background: 'rgba(15, 23, 42, 0.95)',
-                        backdropFilter: 'blur(16px)',
-                        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)',
+                        borderRadius: '10px',
+                        border: '1px solid var(--glass-border)',
+                        background: 'var(--surface-1)',
+                        boxShadow: '0 10px 24px rgba(0, 0, 0, 0.5)',
                         zIndex: 100,
                         padding: '0.4rem',
                     }}
@@ -139,13 +138,13 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                         }}
                     >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                            <FaCircle style={{ fontSize: '0.5rem', color: 'var(--success, #22c55e)' }} />
+                            <FaCircle style={{ fontSize: '0.5rem', color: 'var(--success)' }} />
                             <div>
                                 <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Local Server (Master)</div>
                                 <div style={{ fontSize: '0.7rem', opacity: 0.7 }}>Localhost / In-Process</div>
                             </div>
                         </div>
-                        {isMaster && <FaCheck style={{ color: 'var(--accent-color, #38bdf8)', fontSize: '0.8rem' }} />}
+                        {isMaster && <FaCheck style={{ color: 'var(--accent-color)', fontSize: '0.8rem' }} />}
                     </div>
 
                     {/* Remote Nodes list */}
@@ -186,7 +185,7 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                                         </div>
                                     </div>
                                 </div>
-                                {isCurrent && <FaCheck style={{ color: 'var(--accent-color, #38bdf8)', fontSize: '0.8rem' }} />}
+                                {isCurrent && <FaCheck style={{ color: 'var(--accent-color)', fontSize: '0.8rem' }} />}
                             </div>
                         );
                     })}
@@ -207,7 +206,7 @@ export function HeaderNodeSwitcher({ onOpenClusterTab }: HeaderNodeSwitcherProps
                             borderRadius: '8px',
                             cursor: 'pointer',
                             fontSize: '0.8rem',
-                            color: 'var(--accent-color, #38bdf8)',
+                            color: 'var(--accent-color)',
                             fontWeight: 500,
                             transition: 'background 0.15s ease',
                         }}

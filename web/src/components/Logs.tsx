@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { FaTrash, FaSync, FaDownload } from 'react-icons/fa';
+import { FaTrash, FaSync, FaDownload, FaSearch } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 
@@ -13,6 +13,8 @@ export default function Logs() {
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [loading, setLoading] = useState(true);
     const [autoRefresh, setAutoRefresh] = useState(true);
+    const [levelFilter, setLevelFilter] = useState<'ALL' | 'ERROR' | 'WARN' | 'INFO' | 'DEBUG'>('ALL');
+    const [searchQuery, setSearchQuery] = useState('');
     const { addToast } = useToast();
     const { isAdmin } = useAuth();
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -42,11 +44,26 @@ export default function Logs() {
         }
     }, [autoRefresh]);
 
+    const filteredLogs = logs.filter((log) => {
+        if (levelFilter !== 'ALL' && log.level.toUpperCase() !== levelFilter) {
+            return false;
+        }
+        if (searchQuery.trim()) {
+            const q = searchQuery.trim().toLowerCase();
+            return (
+                log.message.toLowerCase().includes(q) ||
+                log.level.toLowerCase().includes(q) ||
+                log.timestamp.toLowerCase().includes(q)
+            );
+        }
+        return true;
+    });
+
     useEffect(() => {
-        if (scrollRef.current) {
+        if (scrollRef.current && autoRefresh && !searchQuery.trim() && levelFilter === 'ALL') {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
-    }, [logs]);
+    }, [logs, autoRefresh, searchQuery, levelFilter]);
 
     const clearLogs = async () => {
         try {
@@ -61,7 +78,7 @@ export default function Logs() {
     };
 
     const downloadLogs = () => {
-        const text = logs.map(l => `[${l.timestamp}] ${l.level}: ${l.message}`).join('\n');
+        const text = filteredLogs.map(l => `[${l.timestamp}] ${l.level}: ${l.message}`).join('\n');
         const blob = new Blob([text], { type: 'text/plain' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -72,8 +89,8 @@ export default function Logs() {
 
     const getLevelColor = (level: string) => {
         switch (level.toUpperCase()) {
-            case 'ERROR': return '#f87171';
-            case 'WARN': return '#fbbf24';
+            case 'ERROR': return 'var(--danger)';
+            case 'WARN': return 'var(--warning)';
             case 'INFO': return '#60a5fa';
             case 'DEBUG': return '#94a3b8';
             default: return 'var(--text-secondary)';
@@ -82,8 +99,8 @@ export default function Logs() {
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', height: 'calc(100vh - 180px)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                     <div className="glass-panel" style={{ padding: '0.4rem 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <input 
                             type="checkbox" 
@@ -94,7 +111,34 @@ export default function Logs() {
                         />
                         <label htmlFor="auto-refresh" style={{ fontSize: '0.9rem', cursor: 'pointer' }}>Auto-refresh</label>
                     </div>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{logs.length} entries stored</span>
+                    <select
+                        aria-label="Filter by log level"
+                        value={levelFilter}
+                        onChange={(e) => setLevelFilter(e.target.value as 'ALL' | 'ERROR' | 'WARN' | 'INFO' | 'DEBUG')}
+                        className="input-field"
+                        style={{ width: 'auto', padding: '0.4rem 0.75rem', fontSize: '0.85rem' }}
+                    >
+                        <option value="ALL" style={{ background: '#0f172a' }}>All Levels</option>
+                        <option value="ERROR" style={{ background: '#0f172a' }}>ERROR</option>
+                        <option value="WARN" style={{ background: '#0f172a' }}>WARN</option>
+                        <option value="INFO" style={{ background: '#0f172a' }}>INFO</option>
+                        <option value="DEBUG" style={{ background: '#0f172a' }}>DEBUG</option>
+                    </select>
+                    <div style={{ position: 'relative', minWidth: '220px' }}>
+                        <FaSearch style={{ position: 'absolute', left: '0.7rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)', fontSize: '0.8rem' }} />
+                        <input
+                            type="search"
+                            aria-label="Search logs"
+                            placeholder="Search logs..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="input-field"
+                            style={{ padding: '0.4rem 0.75rem 0.4rem 2rem', fontSize: '0.85rem' }}
+                        />
+                    </div>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                        {filteredLogs.length} / {logs.length} entries
+                    </span>
                 </div>
                 <div style={{ display: 'flex', gap: '0.75rem' }}>
                     <button className="btn-sm" onClick={fetchLogs} title="Refresh Now">
@@ -124,12 +168,12 @@ export default function Logs() {
                     gap: '0.25rem'
                 }}
             >
-                {logs.length === 0 ? (
+                {filteredLogs.length === 0 ? (
                     <div style={{ textAlign: 'center', color: 'var(--text-secondary)', marginTop: '2rem' }}>
-                        No logs available.
+                        {logs.length === 0 ? 'No logs available.' : 'No log entries match the current filter.'}
                     </div>
                 ) : (
-                    logs.map((log, i) => (
+                    filteredLogs.map((log, i) => (
                         <div key={i} style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid rgba(255,255,255,0.03)', paddingBottom: '2px' }}>
                             <span style={{ color: 'var(--text-secondary)', minWidth: '150px' }}>{log.timestamp}</span>
                             <span style={{ 

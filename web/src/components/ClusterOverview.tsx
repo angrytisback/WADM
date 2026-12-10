@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import { useCluster } from '../context/ClusterContext';
 import { useToast } from '../context/ToastContext';
 import type { ClusterNode, JoinTokenResponse, NodeSpecsData } from '../types';
@@ -34,6 +34,31 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
 
     const [nodeToDelete, setNodeToDelete] = useState<ClusterNode | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
+
+    const addDialogRef = useRef<HTMLDialogElement | null>(null);
+    const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+    const addTitleId = useId();
+    const deleteTitleId = useId();
+
+    useEffect(() => {
+        const dialog = addDialogRef.current;
+        if (!dialog) return;
+        if (isAddModalOpen) {
+            if (!dialog.open) dialog.showModal();
+        } else if (dialog.open) {
+            dialog.close();
+        }
+    }, [isAddModalOpen]);
+
+    useEffect(() => {
+        const dialog = deleteDialogRef.current;
+        if (!dialog) return;
+        if (nodeToDelete) {
+            if (!dialog.open) dialog.showModal();
+        } else if (dialog.open) {
+            dialog.close();
+        }
+    }, [nodeToDelete]);
 
     const totalNodes = nodes.length + 1; // including Local Master
     const onlineNodes = nodes.filter((n) => n.status === 'online').length + 1;
@@ -95,12 +120,9 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             {/* Header section */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                <div>
-                    <h2 style={{ fontSize: '1.6rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                        <FaNetworkWired style={{ color: 'var(--accent-color, #38bdf8)' }} />
-                        Cluster Federation
-                    </h2>
-                    <p style={{ color: 'var(--text-secondary, #94a3b8)', margin: '0.3rem 0 0 0', fontSize: '0.9rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <FaNetworkWired style={{ color: 'var(--accent-color)', fontSize: '1.1rem', flexShrink: 0 }} />
+                    <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>
                         Outbound reverse WebSocket tunnel architecture. Nodes securely connect without opening firewall ports.
                     </p>
                 </div>
@@ -128,7 +150,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
             {/* Metrics cards */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
                 <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', alignItems: 'center', gap: '1rem', borderRadius: '12px' }}>
-                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', fontSize: '1.4rem' }}>
+                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.15)', color: 'var(--accent-color)', fontSize: '1.4rem' }}>
                         <FaServer />
                     </div>
                     <div>
@@ -138,22 +160,22 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                 </div>
 
                 <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', alignItems: 'center', gap: '1rem', borderRadius: '12px' }}>
-                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', fontSize: '1.4rem' }}>
+                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(34, 197, 94, 0.15)', color: 'var(--success)', fontSize: '1.4rem' }}>
                         <FaHeartbeat />
                     </div>
                     <div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #94a3b8)', fontWeight: 600 }}>ONLINE NODES</div>
-                        <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#22c55e' }}>{onlineNodes}</div>
+                        <div style={{ fontSize: '1.8rem', fontWeight: 700, color: 'var(--success)' }}>{onlineNodes}</div>
                     </div>
                 </div>
 
                 <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', alignItems: 'center', gap: '1rem', borderRadius: '12px' }}>
-                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', fontSize: '1.4rem' }}>
+                    <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.15)', color: 'var(--danger)', fontSize: '1.4rem' }}>
                         <FaShieldAlt />
                     </div>
                     <div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #94a3b8)', fontWeight: 600 }}>OFFLINE NODES</div>
-                        <div style={{ fontSize: '1.8rem', fontWeight: 700, color: offlineNodes > 0 ? '#ef4444' : 'var(--text-primary)' }}>
+                        <div style={{ fontSize: '1.8rem', fontWeight: 700, color: offlineNodes > 0 ? 'var(--danger)' : 'var(--text-primary)' }}>
                             {offlineNodes}
                         </div>
                     </div>
@@ -169,7 +191,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                     style={{
                         padding: '1.4rem',
                         borderRadius: '14px',
-                        border: activeNode === null ? '2px solid var(--accent-color, #38bdf8)' : '1px solid var(--glass-border)',
+                        border: activeNode === null ? '2px solid var(--accent-color)' : '1px solid var(--glass-border)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '1rem',
@@ -180,7 +202,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                         <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                 <span style={{ fontSize: '1.1rem', fontWeight: 700 }}>Local Server (Master)</span>
-                                <span style={{ padding: '2px 8px', borderRadius: '12px', fontSize: '0.7rem', fontWeight: 700, background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8', border: '1px solid #38bdf840' }}>
+                                <span style={{ padding: '2px 8px', borderRadius: '12px', fontSize: '0.7rem', fontWeight: 700, background: 'rgba(56, 189, 248, 0.2)', color: 'var(--accent-color)', border: '1px solid rgba(122, 162, 196, 0.28)' }}>
                                     PRIMARY HUB
                                 </span>
                             </div>
@@ -188,8 +210,8 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                                 127.0.0.1 (In-Process Panel)
                             </span>
                         </div>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '3px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 600, background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', border: '1px solid #22c55e40' }}>
-                            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '3px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 600, background: 'rgba(34, 197, 94, 0.15)', color: 'var(--success)', border: '1px solid rgba(124, 196, 160, 0.28)' }}>
+                            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--success)' }} />
                             Online
                         </span>
                     </div>
@@ -231,7 +253,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                             style={{
                                 padding: '1.4rem',
                                 borderRadius: '14px',
-                                border: isActive ? '2px solid var(--accent-color, #38bdf8)' : '1px solid var(--glass-border)',
+                                border: isActive ? '2px solid var(--accent-color)' : '1px solid var(--glass-border)',
                                 display: 'flex',
                                 flexDirection: 'column',
                                 gap: '1rem',
@@ -255,8 +277,8 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                                         fontSize: '0.75rem',
                                         fontWeight: 600,
                                         background: isOnline ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                        color: isOnline ? '#22c55e' : '#ef4444',
-                                        border: `1px solid ${isOnline ? '#22c55e40' : '#ef444440'}`,
+                                        color: isOnline ? 'var(--success)' : 'var(--danger)',
+                                        border: `1px solid ${isOnline ? 'rgba(124, 196, 160, 0.28)' : 'rgba(217, 130, 130, 0.28)'}`,
                                     }}
                                 >
                                     <span
@@ -264,7 +286,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                                             width: '6px',
                                             height: '6px',
                                             borderRadius: '50%',
-                                            background: isOnline ? '#22c55e' : '#ef4444',
+                                            background: isOnline ? 'var(--success)' : 'var(--danger)',
                                         }}
                                     />
                                     {isOnline ? 'Online' : 'Offline'}
@@ -303,7 +325,7 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                                     className="btn-icon danger"
                                     onClick={() => setNodeToDelete(node)}
                                     title="Remove node from cluster"
-                                    style={{ padding: '0.5rem', color: '#ef4444' }}
+                                    style={{ padding: '0.5rem', color: 'var(--danger)' }}
                                 >
                                     <FaTrash />
                                 </button>
@@ -323,131 +345,180 @@ export function ClusterOverview({ onSelectNodeAndNavigate }: ClusterOverviewProp
                 })}
             </div>
 
-            {/* Modal: Add New Node Wizard */}
+            {/* Modal: Add New Node Wizard (Native Top-Layer <dialog>) */}
             {isAddModalOpen && (
-                <div className="modal-overlay">
-                    <div className="modal glass-panel" style={{ maxWidth: '640px', width: '90%', padding: '2rem', borderRadius: '16px' }}>
-                        <h3 style={{ fontSize: '1.4rem', fontWeight: 700, margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                            <FaServer style={{ color: 'var(--accent-color)' }} />
-                            Add Cluster Node (Agent Mode)
-                        </h3>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', margin: '0 0 1.5rem 0', lineHeight: 1.5 }}>
-                            Nodes connect outbound to this panel via encrypted WebSocket tunnels. No inbound ports or firewall configurations are required on the worker node.
-                        </p>
+                <dialog
+                    ref={addDialogRef}
+                    className="korgan-modal glass-panel"
+                    aria-labelledby={addTitleId}
+                    {...({ closedby: 'closerequest' } as Record<string, string>)}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        setIsAddModalOpen(false);
+                    }}
+                    style={{ maxWidth: '640px', width: '92%', padding: '2rem', borderRadius: '16px' }}
+                >
+                    <h1
+                        id={addTitleId}
+                        style={{
+                            fontSize: '1.4rem',
+                            fontWeight: 700,
+                            margin: '0 0 0.5rem 0',
+                            background: 'none',
+                            WebkitTextFillColor: 'var(--text-primary)',
+                            color: 'var(--text-primary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.6rem',
+                        }}
+                    >
+                        <FaServer style={{ color: 'var(--accent-color)' }} />
+                        Add Cluster Node (Agent Mode)
+                    </h1>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', margin: '0 0 1.5rem 0', lineHeight: 1.5 }}>
+                        Nodes connect outbound to this panel via encrypted WebSocket tunnels. No inbound ports or firewall configurations are required on the worker node.
+                    </p>
 
-                        {isGenerating ? (
-                            <div style={{ textAlign: 'center', padding: '2rem 0' }}>
-                                <div className="spinner" style={{ margin: '0 auto 1rem auto' }} />
-                                <span>Generating cryptographic join token...</span>
-                            </div>
-                        ) : joinData ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
-                                {/* One-line run command */}
-                                <div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-                                        <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                            Step 1: Run on Remote Node
-                                        </label>
-                                        <span style={{ fontSize: '0.75rem', color: 'var(--accent-color)' }}>Headless Mode</span>
-                                    </div>
-                                    <div
-                                        style={{
-                                            position: 'relative',
-                                            background: '#090d16',
-                                            padding: '0.8rem 1rem',
-                                            borderRadius: '8px',
-                                            fontFamily: 'monospace',
-                                            fontSize: '0.82rem',
-                                            color: '#38bdf8',
-                                            border: '1px solid rgba(255,255,255,0.1)',
-                                            wordBreak: 'break-all',
-                                        }}
-                                    >
-                                        <code>{joinData.command}</code>
-                                        <button
-                                            className="btn-icon"
-                                            onClick={() => handleCopy(joinData.command, 'command')}
-                                            title="Copy command"
-                                            style={{
-                                                position: 'absolute',
-                                                right: '8px',
-                                                top: '8px',
-                                                background: 'rgba(255,255,255,0.1)',
-                                                border: 'none',
-                                                padding: '6px',
-                                                borderRadius: '6px',
-                                                cursor: 'pointer',
-                                                color: '#fff',
-                                            }}
-                                        >
-                                            {copiedCommand ? <FaCheck style={{ color: '#22c55e' }} /> : <FaCopy />}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Join Token string */}
-                                <div>
-                                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '0.4rem' }}>
-                                        Join Token
-                                    </label>
-                                    <div
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '0.5rem',
-                                            background: '#090d16',
-                                            padding: '0.6rem 0.8rem',
-                                            borderRadius: '8px',
-                                            border: '1px solid rgba(255,255,255,0.1)',
-                                        }}
-                                    >
-                                        <code style={{ fontSize: '0.85rem', color: '#f8fafc', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                            {joinData.token}
-                                        </code>
-                                        <button
-                                            className="btn-icon"
-                                            onClick={() => handleCopy(joinData.token, 'token')}
-                                            style={{ padding: '4px', background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}
-                                        >
-                                            {copiedToken ? <FaCheck style={{ color: '#22c55e' }} /> : <FaCopy />}
-                                        </button>
-                                    </div>
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'block', marginTop: '0.3rem' }}>
-                                        Valid for 1 hour. Token will be consumed on first connection.
-                                    </span>
-                                </div>
-                            </div>
-                        ) : null}
-
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.8rem', marginTop: '1.8rem' }}>
-                            <button className="btn-primary" onClick={() => setIsAddModalOpen(false)}>
-                                Done
-                            </button>
+                    {isGenerating ? (
+                        <div style={{ textAlign: 'center', padding: '2rem 0' }}>
+                            <div className="spinner" style={{ margin: '0 auto 1rem auto' }} />
+                            <span>Generating cryptographic join token...</span>
                         </div>
+                    ) : joinData ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+                            {/* One-line run command */}
+                            <div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                        Step 1: Run on Remote Node
+                                    </label>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--accent-color)' }}>Headless Mode</span>
+                                </div>
+                                <div
+                                    style={{
+                                        position: 'relative',
+                                        background: '#090d16',
+                                        padding: '0.8rem 3rem 0.8rem 1rem',
+                                        borderRadius: '8px',
+                                        fontFamily: 'monospace',
+                                        fontSize: '0.82rem',
+                                        color: 'var(--accent-color)',
+                                        border: '1px solid rgba(255,255,255,0.1)',
+                                        wordBreak: 'break-all',
+                                    }}
+                                >
+                                    <code>{joinData.command}</code>
+                                    <button
+                                        type="button"
+                                        className="btn-icon"
+                                        onClick={() => handleCopy(joinData.command, 'command')}
+                                        title="Copy command"
+                                        aria-label="Copy command"
+                                        style={{
+                                            position: 'absolute',
+                                            right: '8px',
+                                            top: '8px',
+                                            background: 'rgba(255,255,255,0.12)',
+                                            border: '1px solid rgba(255,255,255,0.18)',
+                                            padding: '6px',
+                                            borderRadius: '6px',
+                                            cursor: 'pointer',
+                                            color: '#fff',
+                                        }}
+                                    >
+                                        {copiedCommand ? <FaCheck style={{ color: 'var(--success)' }} /> : <FaCopy />}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Join Token string */}
+                            <div>
+                                <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '0.4rem' }}>
+                                    Join Token
+                                </label>
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.5rem',
+                                        background: '#090d16',
+                                        padding: '0.6rem 0.8rem',
+                                        borderRadius: '8px',
+                                        border: '1px solid rgba(255,255,255,0.1)',
+                                    }}
+                                >
+                                    <code style={{ fontSize: '0.85rem', color: '#f8fafc', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        {joinData.token}
+                                    </code>
+                                    <button
+                                        type="button"
+                                        className="btn-icon"
+                                        onClick={() => handleCopy(joinData.token, 'token')}
+                                        aria-label="Copy join token"
+                                        style={{ padding: '4px 6px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', cursor: 'pointer' }}
+                                    >
+                                        {copiedToken ? <FaCheck style={{ color: 'var(--success)' }} /> : <FaCopy />}
+                                    </button>
+                                </div>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'block', marginTop: '0.3rem' }}>
+                                    Valid for 1 hour. Token will be consumed on first connection.
+                                </span>
+                            </div>
+                        </div>
+                    ) : null}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.8rem', marginTop: '1.8rem' }}>
+                        <button type="button" className="btn-primary" autoFocus onClick={() => setIsAddModalOpen(false)}>
+                            Done
+                        </button>
                     </div>
-                </div>
+                </dialog>
             )}
 
-            {/* Modal: Delete Node Confirmation */}
+            {/* Modal: Delete Node Confirmation (Native Top-Layer <dialog>) */}
             {nodeToDelete && (
-                <div className="modal-overlay">
-                    <div className="modal glass-panel" style={{ maxWidth: '440px', width: '90%', padding: '1.8rem', borderRadius: '16px' }}>
-                        <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0 0 0.8rem 0', color: '#ef4444' }}>
-                            Remove Node from Cluster?
-                        </h3>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.5, margin: '0 0 1.5rem 0' }}>
-                            Are you sure you want to remove <strong>{nodeToDelete.name}</strong> ({nodeToDelete.hostname})? Its active WebSocket tunnel will be terminated and it will no longer be managed by this Hub.
-                        </p>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.8rem' }}>
-                            <button className="btn-secondary" onClick={() => setNodeToDelete(null)} disabled={isDeleting}>
-                                Cancel
-                            </button>
-                            <button className="btn-primary danger" onClick={confirmDelete} disabled={isDeleting}>
-                                {isDeleting ? 'Removing...' : 'Remove Node'}
-                            </button>
-                        </div>
+                <dialog
+                    ref={deleteDialogRef}
+                    className="korgan-modal glass-panel"
+                    aria-labelledby={deleteTitleId}
+                    {...({ closedby: 'closerequest' } as Record<string, string>)}
+                    onCancel={(e) => {
+                        e.preventDefault();
+                        if (!isDeleting) setNodeToDelete(null);
+                    }}
+                    style={{ maxWidth: '440px', width: '90%', padding: '1.8rem', borderRadius: '16px', border: '1px solid rgba(239, 68, 68, 0.35)' }}
+                >
+                    <h1
+                        id={deleteTitleId}
+                        style={{
+                            fontSize: '1.2rem',
+                            fontWeight: 700,
+                            margin: '0 0 0.8rem 0',
+                            background: 'none',
+                            WebkitTextFillColor: 'var(--danger)',
+                            color: 'var(--danger)',
+                        }}
+                    >
+                        Remove Node from Cluster?
+                    </h1>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.5, margin: '0 0 1.5rem 0' }}>
+                        Are you sure you want to remove <strong>{nodeToDelete.name}</strong> ({nodeToDelete.hostname})? Its active WebSocket tunnel will be terminated and it will no longer be managed by this Hub.
+                    </p>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.8rem' }}>
+                        <button type="button" className="btn-secondary" autoFocus onClick={() => setNodeToDelete(null)} disabled={isDeleting}>
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            className="btn-primary danger"
+                            onClick={confirmDelete}
+                            disabled={isDeleting}
+                            style={{ background: 'var(--danger-solid)', borderColor: 'var(--danger-solid)', color: '#f8fafc', textShadow: 'none' }}
+                        >
+                            {isDeleting ? 'Removing...' : 'Remove Node'}
+                        </button>
                     </div>
-                </div>
+                </dialog>
             )}
         </div>
     );

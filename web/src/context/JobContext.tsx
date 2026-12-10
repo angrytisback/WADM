@@ -143,6 +143,8 @@ export function getReadableJobTitle(jobType: string): string {
     switch (jobType) {
         case 'package_upgrade':
             return 'System Packages Upgrade';
+        case 'package_install':
+            return 'Package Installation';
         case 'db_backup':
             return 'Database Backup';
         case 'app_install':

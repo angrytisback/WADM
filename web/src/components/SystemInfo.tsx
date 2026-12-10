@@ -54,7 +54,19 @@ function SystemInfo() {
         setSpeedError('');
         try {
             const res = await fetch('/api/system/speedtest', { method: 'POST' });
-            if (!res.ok) throw new Error(await res.text());
+            if (!res.ok) {
+                const raw = await res.text();
+                let msg = raw || 'Speedtest failed';
+                try {
+                    const parsed = JSON.parse(raw);
+                    if (typeof parsed === 'string') msg = parsed;
+                    else if (parsed && typeof parsed.error === 'string') msg = parsed.error;
+                    else if (parsed && typeof parsed.message === 'string') msg = parsed.message;
+                } catch {
+                    // keep plain text
+                }
+                throw new Error(msg);
+            }
             const data = await res.json();
             setSpeedResult(data);
         } catch (err: unknown) {
@@ -84,20 +96,20 @@ function SystemInfo() {
     return (
         <div className="system-info-container fade-in">
             <div className="glass-panel" style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2rem' }}>
-                    <div style={{ fontSize: '4rem', marginRight: '2rem', color: 'var(--text-secondary)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+                    <div style={{ fontSize: '4rem', marginRight: '1rem', color: 'var(--text-secondary)' }}>
                         <FaMicrochip />
                     </div>
-                    <div style={{ flex: 1 }}>
-                        <h2 style={{ margin: 0, color: 'var(--accent-color)' }}>{info.host_name}</h2>
+                    <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                        <h2 style={{ margin: 0, color: 'var(--accent-color)', wordBreak: 'break-word' }}>{info.host_name}</h2>
                         <div style={{ color: 'var(--text-secondary)' }}>{info.os_name} {info.os_version}</div>
                     </div>
                     {(info.cpu_temp || info.gpu_temp) && (
-                        <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                             {info.cpu_temp && (
                                 <div style={{ textAlign: 'right' }}>
                                     <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>CPU TEMP</div>
-                                    <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#34d399', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                    <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--success)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                                         <FaThermometerHalf size={16} /> {info.cpu_temp.toFixed(1)}°C
                                     </div>
                                 </div>
@@ -189,7 +201,7 @@ function SystemInfo() {
                                                 <div style={{ 
                                                     width: `${gpu.vram_total > 0 ? (gpu.vram_used / gpu.vram_total) * 100 : 0}%`, 
                                                     height: '100%', 
-                                                    background: '#34d399', 
+                                                    background: 'var(--success)', 
                                                     borderRadius: '2px' 
                                                 }}></div>
                                             </div>
@@ -198,7 +210,7 @@ function SystemInfo() {
                                         <div style={{ display: 'flex', gap: '1rem', fontSize: '0.85rem', marginTop: '0.25rem' }}>
                                             <div>
                                                 <span style={{ color: 'var(--text-secondary)' }}>Temp: </span>
-                                                <span style={{ color: '#f87171', fontWeight: 600 }}>{gpu.temp > 0 ? `${gpu.temp.toFixed(1)}°C` : 'N/A'}</span>
+                                                <span style={{ color: 'var(--danger)', fontWeight: 600 }}>{gpu.temp > 0 ? `${gpu.temp.toFixed(1)}°C` : 'N/A'}</span>
                                             </div>
                                             {gpu.error && (
                                                 <div style={{ color: 'var(--danger)', fontSize: '0.75rem' }}>
@@ -262,7 +274,7 @@ function SystemInfo() {
                     <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
                         <div>
                             <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '0.5rem' }}>Download</div>
-                            <div style={{ fontSize: '2rem', fontWeight: 'bold', color: '#34d399' }}>{speedResult.download_mbps.toFixed(2)}</div>
+                            <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'var(--success)' }}>{speedResult.download_mbps.toFixed(2)}</div>
                             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Mbps</div>
                         </div>
                         <div>
