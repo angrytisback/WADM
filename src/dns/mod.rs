@@ -1,6 +1,8 @@
 //! Provider-independent DNS management: record types, a pure planner and the
 //! `DnsProvider` abstraction that concrete providers (Cloudflare) implement.
 
+pub mod credentials;
+pub mod db;
 pub mod planner;
 
 use async_trait::async_trait;

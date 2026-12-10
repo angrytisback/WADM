@@ -898,6 +898,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_dns_credential_key_is_denied_wherever_it_lives() {
+        let dir = scratch_dir("dns_key");
+        let p = dir.join(".wadm_dns_key");
+        fs::write(&p, [7u8; 32]).unwrap();
+        for allow_write in [false, true] {
+            assert!(
+                validate_and_sanitize_path(p.to_str().unwrap(), allow_write).is_err(),
+                ".wadm_dns_key must not be accessible (write={allow_write})"
+            );
+        }
+        // Control: an ordinary neighbour is readable, so the denial above is about the key.
+        let control = dir.join("notes.txt");
+        fs::write(&control, b"ok").unwrap();
+        assert!(validate_and_sanitize_path(control.to_str().unwrap(), false).is_ok());
+        let data = dir.join("elsewhere");
+        fs::create_dir_all(&data).unwrap();
+        let tree = dir.join("backup");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join(".wadm_dns_key"), b"k").unwrap();
+        assert!(
+            guard_recursive_delete(&tree, &data).is_err(),
+            "a tree containing .wadm_dns_key must not be deletable"
+        );
+    }
+
+    #[test]
     fn test_korgan_internal_secrets_are_denied() {
         for name in [
             ".korgan_ed25519.pem",
