@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { useJobs } from '../context/JobContext';
+import DnsSetupButton from './DnsSetupButton';
 import type { SslStatusResponse, SslMode } from '../types';
 import {
     FaShieldAlt,
@@ -439,7 +440,13 @@ export default function SSLManagement() {
                             </div>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+                            {isAdmin() && (
+                                <DnsSetupButton
+                                    domain={leDomain}
+                                    onApplied={(jobId) => openJobModal(jobId, `DNS setup: ${leDomain.trim()}`)}
+                                />
+                            )}
                             <button
                                 type="submit"
                                 disabled={actionLoading || !isAdmin()}

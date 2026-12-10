@@ -72,3 +72,59 @@ export function getZones(): Promise<DnsZone[]> {
 export function getRecords(zoneId: string): Promise<DnsRecordView[]> {
     return request<DnsRecordView[]>(`/api/dns/zones/${encodeURIComponent(zoneId)}/records`);
 }
+
+export type PlanKind = 'panel' | 'mail';
+export type PlanStatus = 'pending' | 'applying' | 'applied' | 'incomplete' | 'reverted';
+
+export interface PlanItemView {
+    index: number;
+    desired: {
+        type: string;
+        name: string;
+        content: string;
+        ttl: number;
+        priority: number | null;
+        proxied: boolean;
+    };
+    action: { kind: 'create' } | { kind: 'unchanged' } | { kind: 'conflict'; existing: DnsRecordView[] };
+    state: { kind: string; message?: string };
+}
+
+export interface StoredPlan {
+    id: string;
+    zone_id: string;
+    zone_name: string;
+    kind: PlanKind;
+    items: PlanItemView[];
+    status: PlanStatus;
+    expires_at: number;
+}
+
+export interface PlanRequest {
+    kind: PlanKind;
+    domain: string;
+    host?: string;
+    ip?: string;
+    ip6?: string;
+}
+
+export function createPlan(req: PlanRequest): Promise<StoredPlan> {
+    return request<StoredPlan>('/api/dns/plans', { method: 'POST', body: JSON.stringify(req) });
+}
+
+export function getPlan(id: string): Promise<StoredPlan> {
+    return request<StoredPlan>(`/api/dns/plans/${encodeURIComponent(id)}`);
+}
+
+export function applyPlan(id: string, overwrite: number[]): Promise<{ job_id: string }> {
+    return request<{ job_id: string }>(`/api/dns/plans/${encodeURIComponent(id)}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ overwrite }),
+    });
+}
+
+export function revertPlan(id: string): Promise<{ job_id: string }> {
+    return request<{ job_id: string }>(`/api/dns/plans/${encodeURIComponent(id)}/revert`, {
+        method: 'POST',
+    });
+}
