@@ -93,6 +93,18 @@ pub async fn proxy_subpath_handler(
 
     let prefix = format!("/apps/{}", app_id);
 
+    // Redirect `/apps/<id>` (without trailing slash) to `/apps/<id>/` so relative
+    // assets inside proxied web apps resolve under `/apps/<id>/...`.
+    if path == prefix {
+        let location = match req.uri().query() {
+            Some(q) if !q.is_empty() => format!("{}/?{}", prefix, q),
+            _ => format!("{}/", prefix),
+        };
+        return Ok(HttpResponse::TemporaryRedirect()
+            .insert_header((actix_web::http::header::LOCATION, location))
+            .finish());
+    }
+
     if is_websocket_request(&req) && route.websocket_support {
         proxy_websocket(req, body, &route.target_url, Some(&prefix)).await
     } else {
