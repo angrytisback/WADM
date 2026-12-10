@@ -1,19 +1,16 @@
-import { useCallback, useEffect, useId, useState } from 'react';
-import type { FormEvent } from 'react';
-import { FaCloud, FaExternalLinkAlt, FaSyncAlt } from 'react-icons/fa';
+import { useCallback, useEffect, useState } from 'react';
+import { FaCloud, FaSyncAlt } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import { useModal } from '../context/ModalContext';
 import {
     DnsApiError,
-    connectCloudflare,
     disconnectCloudflare,
     getProviders,
     getRecords,
     getZones,
 } from '../api/dns';
 import type { DnsRecordView, DnsZone } from '../api/dns';
-
-const TOKEN_PAGE = 'https://dash.cloudflare.com/profile/api-tokens';
+import CloudflareConnectForm from './CloudflareConnectForm';
 
 function describeError(err: unknown): { message: string; fix?: string } {
     if (err instanceof DnsApiError) return { message: err.message, fix: err.fix };
@@ -23,14 +20,12 @@ function describeError(err: unknown): { message: string; fix?: string } {
 export default function DnsManagement() {
     const { addToast } = useToast();
     const { confirm } = useModal();
-    const tokenId = useId();
 
     const [loading, setLoading] = useState(true);
     const [connected, setConnected] = useState(false);
     const [zones, setZones] = useState<DnsZone[]>([]);
     const [zoneId, setZoneId] = useState<string>('');
     const [records, setRecords] = useState<DnsRecordView[]>([]);
-    const [token, setToken] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ message: string; fix?: string } | null>(null);
 
@@ -78,25 +73,6 @@ export default function DnsManagement() {
         };
     }, [connected, zoneId]);
 
-    const handleConnect = async (e: FormEvent) => {
-        e.preventDefault();
-        if (!token.trim()) return;
-        setBusy(true);
-        setError(null);
-        try {
-            const result = await connectCloudflare(token.trim());
-            setToken('');
-            setZones(result.zones);
-            setZoneId(result.zones[0]?.id ?? '');
-            setConnected(true);
-            addToast('Cloudflare connected', 'success');
-        } catch (err) {
-            setError(describeError(err));
-        } finally {
-            setBusy(false);
-        }
-    };
-
     const handleDisconnect = async () => {
         const ok = await confirm({
             title: 'Disconnect Cloudflare',
@@ -143,38 +119,16 @@ export default function DnsManagement() {
             )}
 
             {!connected ? (
-                <form
-                    onSubmit={handleConnect}
-                    className="glass-panel"
-                    style={{ padding: '1.75rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', gap: '1rem', maxWidth: '640px' }}
-                >
-                    <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '1.2rem' }}>
-                        <FaCloud /> Connect Cloudflare
-                    </h2>
-                    <p style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                        Connect once and WADM can set up DNS records and certificates for you. Create an API token
-                        limited to your domain with these permissions: <strong>Zone → DNS → Edit</strong> and{' '}
-                        <strong>Zone → Zone → Read</strong>.
-                    </p>
-                    <a href={TOKEN_PAGE} target="_blank" rel="noreferrer noopener" style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
-                        Create a token in Cloudflare <FaExternalLinkAlt size={12} />
-                    </a>
-                    <label htmlFor={tokenId} style={{ fontWeight: 600 }}>
-                        API token
-                    </label>
-                    <input
-                        id={tokenId}
-                        className="input-field"
-                        type="password"
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={token}
-                        onChange={(e) => setToken(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-primary" disabled={busy || !token.trim()}>
-                        {busy ? 'Connecting...' : 'Connect'}
-                    </button>
-                </form>
+                <CloudflareConnectForm
+                    onStart={() => setError(null)}
+                    onError={(err) => setError(describeError(err))}
+                    onConnected={(list) => {
+                        setZones(list);
+                        setZoneId(list[0]?.id ?? '');
+                        setConnected(true);
+                        addToast('Cloudflare connected', 'success');
+                    }}
+                />
             ) : (
                 <>
                     <div className="glass-panel" style={{ padding: '1.25rem 1.5rem', borderRadius: '16px', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>

@@ -128,3 +128,22 @@ export function revertPlan(id: string): Promise<{ job_id: string }> {
         method: 'POST',
     });
 }
+
+export interface VerifyCheck {
+    id: string;
+    label: string;
+    status: 'ok' | 'pending' | 'manual' | 'warn';
+    fix?: string;
+    link?: string;
+}
+
+export function verifyPlan(id: string): Promise<{ checks: VerifyCheck[] }> {
+    return request<{ checks: VerifyCheck[] }>(`/api/dns/plans/${encodeURIComponent(id)}/verify`);
+}
+
+/** Adds the DKIM config volume to an installed mail stack and re-creates it. */
+export function updateMailserverStack(): Promise<{ status: string; job_id?: string }> {
+    return request<{ status: string; job_id?: string }>('/api/apps/mailserver/update-stack', {
+        method: 'POST',
+    });
+}
