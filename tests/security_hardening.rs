@@ -775,6 +775,62 @@ async fn system_group_delete_enforces_role_name_and_protected_group_guards() {
 }
 
 #[actix_web::test]
+async fn credential_stores_are_denied_through_the_file_api_for_every_role() {
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let aws_dir = dir.path().join(".aws");
+    std::fs::create_dir_all(&aws_dir).expect("create .aws");
+    let credentials = aws_dir.join("credentials");
+    std::fs::write(&credentials, "aws_secret_access_key = hunter2").expect("write credentials");
+    let history = dir.path().join(".bash_history");
+    std::fs::write(&history, "mysql -pSECRET").expect("write history");
+    let ordinary = dir.path().join("notes.txt");
+    std::fs::write(&ordinary, "plain notes").expect("write notes");
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(web::Data::new(
+                wadm::drivers::DriverRegistry::detect_and_init(),
+            ))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    for (name, role) in [("operator", UserRole::Operator), ("admin", UserRole::Admin)] {
+        let token = mint_wadm_token(name, role);
+        for secret in [&credentials, &history] {
+            for endpoint in ["read", "download"] {
+                let uri = format!("/api/files/{endpoint}?path={}", secret.display());
+                let req = TestRequest::get()
+                    .uri(&uri)
+                    .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+                    .to_request();
+                let resp = test::call_service(&app, req).await;
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::BAD_REQUEST,
+                    "{name} must not {endpoint} {}",
+                    secret.display()
+                );
+            }
+        }
+        let req = TestRequest::get()
+            .uri(&format!("/api/files/read?path={}", ordinary.display()))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, req).await.status(),
+            StatusCode::OK,
+            "{name} can still read ordinary files"
+        );
+    }
+}
+
+#[actix_web::test]
 async fn b2_metrics_blocks_external_peer_and_allows_loopback() {
     let _ = ::korgan::telemetry::init_prometheus();
     let dir = TempDir::new().expect("tempdir");

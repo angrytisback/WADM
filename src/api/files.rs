@@ -119,6 +119,167 @@ fn normalize_components(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// File names that hold credentials or secrets wherever they live.
+const CREDENTIAL_FILE_NAMES: &[&str] = &[
+    ".netrc",
+    ".git-credentials",
+    ".pgpass",
+    ".npmrc",
+    ".pypirc",
+    ".bash_history",
+    ".zsh_history",
+    ".mysql_history",
+    ".psql_history",
+];
+
+/// `(directory, file)` pairs: the file is a credential store when it sits directly
+/// inside a directory with that name (for example `~/.aws/credentials`).
+const CREDENTIAL_FILES_IN_DIR: &[(&str, &str)] = &[
+    (".aws", "credentials"),
+    (".docker", "config.json"),
+    (".kube", "config"),
+];
+
+/// Directory component sequences whose whole subtree is credential material.
+const CREDENTIAL_DIR_SEQUENCES: &[&[&str]] = &[&[".gnupg"], &[".config", "gcloud"]];
+
+/// Absolute prefixes holding private keys and VPN/ACME secrets.
+const CREDENTIAL_PATH_PREFIXES: &[&str] = &[
+    "/etc/wireguard",
+    "/etc/letsencrypt/accounts",
+    "/etc/pki/tls/private",
+];
+
+fn is_credential_store(path: &Path, path_str: &str) -> bool {
+    if CREDENTIAL_PATH_PREFIXES
+        .iter()
+        .any(|p| path_str == *p || path_str.starts_with(&format!("{p}/")))
+    {
+        return true;
+    }
+    // OpenSSH host private keys; the `.pub` halves are public by design.
+    if path_str.starts_with("/etc/ssh/ssh_host_") && !path_str.ends_with(".pub") {
+        return true;
+    }
+    let comps: Vec<&str> = path
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    if CREDENTIAL_DIR_SEQUENCES
+        .iter()
+        .any(|seq| comps.windows(seq.len()).any(|w| w == *seq))
+    {
+        return true;
+    }
+    let Some(file_name) = comps.last().copied() else {
+        return false;
+    };
+    if CREDENTIAL_FILE_NAMES.contains(&file_name) {
+        return true;
+    }
+    // Let's Encrypt keeps rotated keys as privkey1.pem, privkey2.pem, ...
+    if file_name.starts_with("privkey") && file_name.ends_with(".pem") {
+        return true;
+    }
+    comps.len() >= 2
+        && CREDENTIAL_FILES_IN_DIR
+            .iter()
+            .any(|(dir, file)| comps[comps.len() - 2] == *dir && file_name == *file)
+}
+
+/// Directories the file API is confined to for non-admin roles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FileRoots {
+    /// `WADM_FILE_ROOTS` is not set: only the denylists apply.
+    Unrestricted,
+    /// Canonical absolute directories an Operator may reach. An empty list (the
+    /// variable was set but nothing in it was usable) locks Operators out.
+    Restricted(Vec<PathBuf>),
+}
+
+/// Parses a `:`-separated list of absolute directories. Relative, missing and
+/// non-directory entries are dropped with a warning; if the value is set but yields
+/// no usable root the result is `Restricted(vec![])`, so a typo fails closed.
+fn parse_file_roots(raw: Option<&str>) -> FileRoots {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else {
+        return FileRoots::Unrestricted;
+    };
+    let roots = raw
+        .split(':')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter_map(|entry| {
+            let path = Path::new(entry);
+            if !path.is_absolute() {
+                log::warn!("WADM_FILE_ROOTS: ignoring relative entry {entry:?}");
+                return None;
+            }
+            match path.canonicalize() {
+                Ok(canonical) if canonical.is_dir() => Some(normalize_components(&canonical)),
+                _ => {
+                    log::warn!(
+                        "WADM_FILE_ROOTS: ignoring missing or non-directory entry {entry:?}"
+                    );
+                    None
+                }
+            }
+        })
+        .collect();
+    FileRoots::Restricted(roots)
+}
+
+/// Roots from `WADM_FILE_ROOTS`, resolved once at first use.
+fn configured_file_roots() -> &'static FileRoots {
+    static ROOTS: std::sync::OnceLock<FileRoots> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| parse_file_roots(std::env::var("WADM_FILE_ROOTS").ok().as_deref()))
+}
+
+/// Confines non-admin callers to the configured roots. `canonical` must already be
+/// symlink-resolved so a link inside a root cannot lead out of it. Admins are exempt:
+/// they can reach the whole host through the terminal anyway.
+fn enforce_file_roots(
+    canonical: &Path,
+    is_admin: bool,
+    roots: &FileRoots,
+) -> Result<(), &'static str> {
+    if is_admin {
+        return Ok(());
+    }
+    match roots {
+        FileRoots::Unrestricted => Ok(()),
+        FileRoots::Restricted(list) if list.iter().any(|root| canonical.starts_with(root)) => {
+            Ok(())
+        }
+        FileRoots::Restricted(_) => Err("Path is outside the directories allowed for your role"),
+    }
+}
+
+fn validate_with_roots(
+    path_str: &str,
+    allow_write: bool,
+    is_admin: bool,
+    roots: &FileRoots,
+) -> Result<PathBuf, &'static str> {
+    let canonical = validate_and_sanitize_path(path_str, allow_write)?;
+    enforce_file_roots(&canonical, is_admin, roots)?;
+    Ok(canonical)
+}
+
+/// Path validation for a request: denylists for everyone, `WADM_FILE_ROOTS`
+/// confinement for non-admins.
+fn validate_for_user(
+    user: &crate::auth::AuthenticatedUser,
+    path_str: &str,
+    allow_write: bool,
+) -> Result<PathBuf, &'static str> {
+    validate_with_roots(
+        path_str,
+        allow_write,
+        user.require_admin().is_ok(),
+        configured_file_roots(),
+    )
+}
+
 /// Applies the read/write denylists to an already-resolved path and returns the
 /// normalized path on success.
 fn enforce_path_policy(canonical: PathBuf, allow_write: bool) -> Result<PathBuf, &'static str> {
@@ -171,6 +332,12 @@ fn enforce_path_policy(canonical: PathBuf, allow_write: bool) -> Result<PathBuf,
         || path_str_clean.ends_with("wadm-ssl.json")
     {
         return Err("Access to WADM internal credentials is forbidden");
+    }
+
+    // Host and cloud credentials that are never legitimately edited through a web
+    // file manager. Reading them would hand the caller other systems' secrets.
+    if is_credential_store(&canonical, &path_str_clean) {
+        return Err("Access to sensitive system file is denied");
     }
 
     if allow_write {
@@ -245,7 +412,7 @@ pub async fn list_files(
     if let Some(resp) = require_file_access(&user, &audit, "FILE_LIST", &query.path) {
         return resp;
     }
-    let req_path = match validate_and_sanitize_path(&query.path, false) {
+    let req_path = match validate_for_user(&user, &query.path, false) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
     };
@@ -309,7 +476,7 @@ pub async fn read_file(
     if let Some(resp) = require_file_access(&user, &audit, "FILE_READ", &query.path) {
         return resp;
     }
-    let path = match validate_and_sanitize_path(&query.path, false) {
+    let path = match validate_for_user(&user, &query.path, false) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
     };
@@ -380,7 +547,7 @@ pub async fn write_file(
         }));
     }
 
-    let path = match validate_and_sanitize_path(&body.path, true) {
+    let path = match validate_for_user(&user, &body.path, true) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
     };
@@ -434,7 +601,7 @@ pub async fn create_item(
         }));
     }
 
-    let path = match validate_and_sanitize_path(&body.path, true) {
+    let path = match validate_for_user(&user, &body.path, true) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
     };
@@ -565,7 +732,7 @@ pub async fn delete_item(
         }));
     }
 
-    let path = match validate_and_sanitize_path(&query.path, true) {
+    let path = match validate_for_user(&user, &query.path, true) {
         Ok(p) => p,
         Err(err) => return HttpResponse::BadRequest().json(err),
     };
@@ -643,7 +810,7 @@ pub async fn download_file(
         );
         return Err(actix_web::error::ErrorForbidden("Insufficient permissions"));
     }
-    let path = match validate_and_sanitize_path(&query.path, false) {
+    let path = match validate_for_user(&user, &query.path, false) {
         Ok(p) => p,
         Err(err) => return Err(actix_web::error::ErrorBadRequest(err)),
     };
@@ -682,7 +849,7 @@ pub async fn upload_file(
         })));
     }
 
-    let target_dir = match validate_and_sanitize_path(&query.path, true) {
+    let target_dir = match validate_for_user(&user, &query.path, true) {
         Ok(p) => p,
         Err(err) => return Ok(HttpResponse::BadRequest().json(err)),
     };
@@ -702,7 +869,7 @@ pub async fn upload_file(
 
             let filepath = target_dir.join(safe_filename);
             let safe_filepath_str = filepath.to_string_lossy();
-            if let Err(err) = validate_and_sanitize_path(&safe_filepath_str, true) {
+            if let Err(err) = validate_for_user(&user, &safe_filepath_str, true) {
                 return Ok(HttpResponse::BadRequest().json(err));
             }
 
@@ -780,6 +947,131 @@ mod tests {
                 "{p} must be forbidden for reading"
             );
         }
+    }
+
+    #[test]
+    fn test_host_keys_and_credential_stores_are_denied() {
+        for p in [
+            "/etc/ssh/ssh_host_ed25519_key",
+            "/etc/ssh/ssh_host_rsa_key",
+            "/etc/letsencrypt/live/example.com/privkey.pem",
+            "/etc/letsencrypt/archive/example.com/privkey3.pem",
+            "/etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/abc/private_key.json",
+            "/etc/wireguard/wg0.conf",
+            "/etc/pki/tls/private/server.key",
+            "/root/.aws/credentials",
+            "/home/alice/.aws/credentials",
+            "/home/alice/.docker/config.json",
+            "/home/alice/.kube/config",
+            "/home/alice/.netrc",
+            "/home/alice/.git-credentials",
+            "/home/alice/.pgpass",
+            "/home/alice/.npmrc",
+            "/home/alice/.pypirc",
+            "/home/alice/.config/gcloud/application_default_credentials.json",
+            "/home/alice/.gnupg/private-keys-v1.d/abc.key",
+            "/home/alice/.bash_history",
+            "/home/alice/.zsh_history",
+            "/home/alice/.mysql_history",
+            "/home/alice/.psql_history",
+        ] {
+            for allow_write in [false, true] {
+                assert!(
+                    enforce_path_policy(PathBuf::from(p), allow_write).is_err(),
+                    "{p} (write={allow_write}) must be denied"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_public_counterparts_and_ordinary_files_stay_accessible() {
+        for p in [
+            "/etc/ssh/ssh_host_ed25519_key.pub",
+            "/etc/ssh/sshd_config",
+            "/etc/letsencrypt/live/example.com/fullchain.pem",
+            "/home/alice/.aws/config",
+            "/home/alice/.docker/daemon.json",
+            "/home/alice/.config/htop/htoprc",
+            "/home/alice/project/.env",
+            "/var/log/syslog",
+        ] {
+            assert!(
+                enforce_path_policy(PathBuf::from(p), false).is_ok(),
+                "{p} must stay readable"
+            );
+        }
+    }
+
+    #[test]
+    fn test_file_roots_parsing() {
+        let a = scratch_dir("roots_parse_a");
+        let b = scratch_dir("roots_parse_b");
+
+        assert_eq!(parse_file_roots(None), FileRoots::Unrestricted);
+        assert_eq!(parse_file_roots(Some("")), FileRoots::Unrestricted);
+        assert_eq!(parse_file_roots(Some("   ")), FileRoots::Unrestricted);
+
+        let both = format!("{}:{}", a.display(), b.display());
+        assert_eq!(
+            parse_file_roots(Some(&both)),
+            FileRoots::Restricted(vec![a.canonicalize().unwrap(), b.canonicalize().unwrap()])
+        );
+
+        // Relative, missing and empty entries are dropped; the valid one survives.
+        let mixed = format!("relative/dir::/definitely/not/here:{}", a.display());
+        assert_eq!(
+            parse_file_roots(Some(&mixed)),
+            FileRoots::Restricted(vec![a.canonicalize().unwrap()])
+        );
+
+        // A configured but entirely invalid value must fail closed, not open.
+        assert_eq!(
+            parse_file_roots(Some("relative/dir:/definitely/not/here")),
+            FileRoots::Restricted(Vec::new())
+        );
+    }
+
+    #[test]
+    fn test_operator_is_confined_to_roots_and_admin_is_not() {
+        let root = scratch_dir("confine_root").canonicalize().unwrap();
+        let outside = scratch_dir("confine_outside").canonicalize().unwrap();
+        let roots = parse_file_roots(root.to_str());
+
+        assert!(enforce_file_roots(&root, false, &roots).is_ok());
+        assert!(enforce_file_roots(&root.join("a/b.txt"), false, &roots).is_ok());
+        assert!(enforce_file_roots(&outside.join("x"), false, &roots).is_err());
+        // A sibling that only shares a string prefix with the root is outside it.
+        let sibling = PathBuf::from(format!("{}-evil/x", root.display()));
+        assert!(enforce_file_roots(&sibling, false, &roots).is_err());
+
+        // Admins are exempt (they can reach the host through the terminal anyway).
+        assert!(enforce_file_roots(&outside.join("x"), true, &roots).is_ok());
+        // No roots configured: nobody is confined.
+        assert!(enforce_file_roots(&outside, false, &FileRoots::Unrestricted).is_ok());
+        // Roots configured but none usable: operators are locked out, admins are not.
+        assert!(enforce_file_roots(&root, false, &FileRoots::Restricted(Vec::new())).is_err());
+        assert!(enforce_file_roots(&root, true, &FileRoots::Restricted(Vec::new())).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_symlink_inside_a_root_cannot_escape_it() {
+        let root = scratch_dir("symlink_root").canonicalize().unwrap();
+        let outside = scratch_dir("symlink_outside").canonicalize().unwrap();
+        fs::write(outside.join("secret.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let roots = parse_file_roots(root.to_str());
+
+        let through_link = root.join("link/secret.txt");
+        let operator = validate_with_roots(through_link.to_str().unwrap(), false, false, &roots);
+        assert!(operator.is_err(), "symlink must not escape the root");
+        let admin = validate_with_roots(through_link.to_str().unwrap(), false, true, &roots);
+        assert!(admin.is_ok());
+
+        let inside = root.join("note.txt");
+        fs::write(&inside, b"x").unwrap();
+        assert!(validate_with_roots(inside.to_str().unwrap(), false, false, &roots).is_ok());
     }
 
     fn scratch_dir(name: &str) -> PathBuf {
