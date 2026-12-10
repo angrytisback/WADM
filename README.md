@@ -129,7 +129,7 @@ flowchart TD
 ### 7. Multi-User RBAC & Audit Logging
 - **Role Hierarchy:**
   - `Viewer`: Read-only telemetry and health monitoring.
-  - `Operator`: Service management, container control, memory flushing, and database backups.
+  - `Operator`: Service management, container control, memory flushing, database backups, package operations, and file read/write. **Treat Operator as root-equivalent:** containers, packages and services run with host privileges, so grant it only to administrators you would trust with a root shell. File access is limited by a denylist (credential stores, host keys, WADM's own secrets) and, optionally, by `WADM_FILE_ROOTS`.
   - `Admin`: Full supervisory control, user management, terminal shell access, and plugin administration.
 - **Persistent Audit Log:** Every sensitive administrative action is logged to SQLite with timestamps, client IP addresses, usernames, and action statuses.
 
@@ -202,6 +202,8 @@ docker run -d \
 | `WADM_DATA_DIR` | Data directory (databases, certificates, `wadm-config.json`). Defaults to `/var/lib/wadm`, otherwise `./data`. |
 | `WADM_SETUP_TOKEN` | One-time first-run token (>= 16 chars). If unset, one is generated and logged. |
 | `WADM_PUBLIC_URL` | Public base URL (e.g. `https://wadm.example.com`) used to build cluster join commands instead of the request `Host`. |
+| `WADM_FILE_ROOTS` | Optional `:`-separated list of absolute directories. When set, Operators can only browse, read and write inside them (symlinks are resolved first); Admins are exempt. A value with no usable directory locks Operators out of the file API. Unset = only the credential/secret denylists apply. |
+| `WADM_ALLOW_REGISTRATION` | Set to `1`/`true` to let anyone create an IAM account at `POST /api/v1/auth/register`. **Closed by default**: every Korgan account is mapped to a panel role, so sign-ups are opt-in. Administrators create panel users from the Users page. |
 | `WADM_TRUST_PROXY` | Set to `1`/`true` **only** behind a reverse proxy that overwrites `X-Forwarded-For`. Off by default so clients cannot spoof their IP to dodge the login rate limiter or forge audit-log addresses. When on, the right-most entry is used. Behind Docker's default bridge every client appears as the gateway IP, so leave it off unless a trusted proxy sits in front. |
 | `DOCKER_GID` | Group id of `/var/run/docker.sock` on the host; `docker-compose.yml` passes it via `group_add` so the non-root panel user can reach Docker. |
 | `WADM_ACME_STAGING` | Set to `1` to use the Let's Encrypt staging directory. |

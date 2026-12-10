@@ -90,6 +90,8 @@ All variables below are read directly by the WADM and Korgan binaries. Values sh
 | `WADM_TRUST_PROXY` | `false` | When `true`, honor `X-Forwarded-For` / `X-Forwarded-Proto` from a trusted reverse proxy. |
 | `WADM_SECURE_COOKIE` | `true` when `WADM_PUBLIC_URL` is HTTPS | Force the `Secure` flag on session cookies. |
 | `WADM_ALLOWED_ORIGINS` | *(unset)* | Comma-separated CORS allowlist for the WADM API (e.g. `https://wadm.example.com,https://apps.example.com`). |
+| `WADM_ALLOW_REGISTRATION` | `false` | When `true`, anonymous visitors may create an IAM account (`POST /api/v1/auth/register`); the sign-in page then shows *Create Account*. Closed by default because every Korgan account is mapped to a panel role. `GET /api/v1/auth/registration-status` reports the current setting. |
+| `WADM_FILE_ROOTS` | *(unset)* | `:`-separated absolute directories the file API is confined to for **Operators** (Admins are exempt). Symlinks are resolved before the check; a set-but-unusable value locks Operators out. Unset = only the denylists apply. |
 | `WADM_METRICS_PUBLIC` | `false` | When `false`, `/metrics` is restricted to loopback. When `true`, it is exposed on all interfaces (see §5). |
 | `WADM_PLUGINS_DIR` | `$WADM_DATA_DIR/plugins` | Directory containing installed plugins. |
 | `WADM_SOCKETS_DIR` | `$WADM_DATA_DIR/sockets` | Directory for Unix domain sockets used for internal IPC. |

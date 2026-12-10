@@ -158,16 +158,17 @@ Base path: `/api`. All routes require HS256 JWT unless noted. Role requirements 
 
 ### 2.10 Files (`/api/files/*`)
 
+Every file endpoint requires at least **Operator** (a Viewer receives `403`). A path that hits the denylist (credential stores, host keys, WADM's own secrets) or, for Operators, lies outside `WADM_FILE_ROOTS` is rejected with `400` for reads and writes alike. See ADR-0005.
+
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
-| GET | `/api/files/list?path=` | Viewer | List directory contents. |
-| GET | `/api/files/read?path=` | Viewer | Read a file's contents. |
-| POST | `/api/files/write` | Operator | Write a file. Body: `{path, content, mode?}`. |
-| POST | `/api/files/mkdir` | Operator | Create a directory. Body: `{path}`. |
-| POST | `/api/files/rename` | Operator | Rename/move a file or directory. Body: `{from, to}`. |
-| DELETE | `/api/files/delete?path=` | Operator | Delete a file or directory. |
+| GET | `/api/files/list?path=` | Operator | List directory contents. |
+| GET | `/api/files/read?path=` | Operator | Read a file's contents. |
+| POST | `/api/files/write` | Operator | Write a file. Body: `{path, content}`. |
+| POST | `/api/files/create` | Operator | Create a file or directory. Body: `{path, is_dir}`. |
+| DELETE | `/api/files/delete?path=` | Admin | Delete a file or directory. |
 | POST | `/api/files/upload` | Operator | Multipart upload. |
-| GET | `/api/files/download?path=` | Viewer | Download a file. |
+| GET | `/api/files/download?path=` | Operator | Download a file. |
 
 ### 2.11 Config
 
@@ -271,7 +272,8 @@ Base path: `/api/v1`. All routes accept EdDSA JWT unless noted. Routes marked "n
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/v1/auth/register` | none | Register a new user. |
+| GET | `/api/v1/auth/registration-status` | none | `{"registration_open": bool}`; reflects `WADM_ALLOW_REGISTRATION`. |
+| POST | `/api/v1/auth/register` | none | Register a new user. **Closed by default** (`403`, `AUTH_FORBIDDEN`) unless `WADM_ALLOW_REGISTRATION` is set (ADR-0006). |
 | POST | `/api/v1/auth/login` | none | Password login. Returns EdDSA JWT and sets `__Host-access_token`. |
 | POST | `/api/v1/auth/logout` | EdDSA | Terminate the current session. |
 | POST | `/api/v1/auth/refresh` | none | Refresh an access token using the refresh token. |

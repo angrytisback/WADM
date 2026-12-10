@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **File API:** the denylist now covers OpenSSH host private keys, Let's Encrypt and WireGuard keys, `~/.aws/credentials`, `~/.docker/config.json`, `~/.kube/config`, `~/.gnupg`, `~/.config/gcloud`, `.netrc`/`.git-credentials`/`.pgpass`/`.npmrc`/`.pypirc` and shell/DB history files, for reads and writes by every role.
+- **`WADM_FILE_ROOTS`:** optional confinement of Operators to a set of directories (symlinks resolved, Admins exempt, fails closed on an unusable value).
+- **Self-registration is closed by default** (`WADM_ALLOW_REGISTRATION=1` to open). Closed registration answers `403` with an RFC 9457 body, and the sign-in page hides *Create Account* (`GET /api/v1/auth/registration-status`). **Upgrade note:** installs that relied on public sign-ups must set the variable.
+- Documented that the Operator role is root-equivalent.
+
 ### Changed
 - **License:** relicensed the WADM workspace under `AGPL-3.0-only`, matching the embedded Korgan crate. The previous metadata was inconsistent (`LICENSE` Apache-2.0, `Cargo.toml` MIT, Korgan AGPL-3.0-only).
 - Frontend toolchain (CI, release workflow, Docker build stage) now uses Node 24; the web workspace gains Vitest unit tests.
