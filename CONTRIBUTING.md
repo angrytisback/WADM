@@ -71,6 +71,10 @@ npm run lint
 npm run build
 ```
 
+## Licensing of Contributions
+
+WADM is licensed under `AGPL-3.0-only` (see [LICENSE](LICENSE)). By submitting a contribution you agree that it is licensed under the same terms.
+
 ## Commit Convention
 
 Commits must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:

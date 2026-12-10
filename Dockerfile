@@ -54,6 +54,8 @@ FROM docker:28-cli AS docker-cli
 
 FROM debian:bookworm-slim AS runtime
 
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
+
 # Runtime dependencies. WADM's package/firewall drivers speak apt/dnf/pacman and
 # shell out via `sudo -n`, so the runtime image is Debian-based (not Alpine) for
 # the panel's dependency checks and installers to work.

@@ -3,7 +3,7 @@
 [![CI](https://github.com/angrytisback/WADM/actions/workflows/ci.yml/badge.svg)](https://github.com/angrytisback/WADM/actions/workflows/ci.yml)
 [![Security Audit](https://github.com/angrytisback/WADM/actions/workflows/security.yml/badge.svg)](https://github.com/angrytisback/WADM/actions/workflows/security.yml)
 [![Release](https://img.shields.io/github/v/release/angrytisback/WADM?label=release)](https://github.com/angrytisback/WADM/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-stable%201.94%2B-orange)](https://www.rust-lang.org/)
 [![Docker](https://img.shields.io/badge/ghcr.io-angrytisback%2Fwadm-blue)](https://github.com/angrytisback/WADM/pkgs/container/wadm)
 
@@ -82,7 +82,7 @@ flowchart TD
 | Multi-User RBAC & Audit Trail       | Built-in (Viewer/Op/Admin)      | PAM / OS users     | Webmin ACLs        |
 | Cross-Compilation Targets           | x86_64, aarch64                 | Distro packages    | Architecture indep |
 | Typical Idle Memory                 | < 40 MB                         | ~80 MB             | ~60 MB             |
-| License                             | Apache-2.0                      | LGPL-2.1           | BSD-3-Clause       |
+| License                             | AGPL-3.0-only                   | LGPL-2.1           | BSD-3-Clause       |
 
 ---
 
@@ -323,4 +323,6 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines and suppor
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) for details.
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full text.
+
+WADM embeds the [Korgan](crates/korgan) IAM engine, which is under the same license, so the whole workspace is distributed as one AGPL-3.0 work. If you modify WADM and let others interact with it over a network, section 13 of the license requires you to offer them the corresponding source of your modified version. Third-party dependencies keep their own licenses; `deny.toml` restricts them to AGPL-compatible ones.

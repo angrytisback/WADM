@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **License:** relicensed the WADM workspace under `AGPL-3.0-only`, matching the embedded Korgan crate. The previous metadata was inconsistent (`LICENSE` Apache-2.0, `Cargo.toml` MIT, Korgan AGPL-3.0-only).
+- Frontend toolchain (CI, release workflow, Docker build stage) now uses Node 24; the web workspace gains Vitest unit tests.
+
 ---
 
 ## [0.99.0] - 2026-12-07
