@@ -5,7 +5,7 @@ scripts:
     bash -n scripts/install.sh scripts/uninstall.sh build.sh
 
 frontend:
-    cd web && npx tsc -b && npm run lint && npm run build
+    cd web && npx tsc -b && npm run lint && npm test && npm run build
 
 fmt:
     cargo fmt --all -- --check
