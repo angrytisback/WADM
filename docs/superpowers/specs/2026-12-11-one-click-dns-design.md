@@ -12,6 +12,17 @@ WADM is a server management panel. Operators who host mail, web apps and the pan
 
 Success looks like: a fresh server, a domain on Cloudflare, and a working mail server plus HTTPS panel after connecting the token and approving two previews, with no DNS zone editing by hand.
 
+## Guiding principle: the easiest possible experience
+
+Approved by the user as the overriding product goal. In practice:
+
+- **One decision per screen.** Connecting Cloudflare is a single token field with a short "how to create the token" help and a direct link to the Cloudflare token page; the token's required scope is pre-described so the user can copy it.
+- **Ask for the minimum.** The domain and zone are detected from what the user already typed (app domain, panel hostname); the public IP is detected; the DKIM key is read from the container. The user never types a record value.
+- **Offer, don't interrogate.** After installing `mailserver` or setting a panel hostname, WADM proposes "Set up DNS for me" with the plan already computed; the user presses one button to approve.
+- **Plain language and visible progress.** The preview reads as sentences ("mail for example.com will be delivered to mail.example.com"), with the raw records one click away; applying shows live per-record progress through the job stream.
+- **Failures say what to do next.** Every error maps to a fix (token lacks permission → which permission; record conflict → keep mine / replace; PTR missing → exact text to give the hosting provider).
+- **Safe by default, never scary.** Nothing is overwritten without a clear, single confirmation; everything WADM created can be undone with one button.
+
 ## Goals
 
 - Provider-independent DNS core; Cloudflare is the first (and only v1) provider.
@@ -155,5 +166,5 @@ README and user guide sections, API reference rows, an ADR (`0008-dns-core-and-p
 - Admin-only for every DNS operation.
 - SPF uses `-all` and DMARC starts at `p=none`.
 - No external IP-lookup service; manual entry when behind NAT.
-- Mail TLS wiring (certs into docker-mailserver) deferred to a follow-up.
+- Mail TLS wiring (certs into docker-mailserver) deferred to a follow-up (confirmed by the user: follow the author's recommendation).
 - Plans are server-side objects with a short TTL rather than client-submitted record lists.
