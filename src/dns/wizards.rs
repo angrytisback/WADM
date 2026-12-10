@@ -274,7 +274,8 @@ pub struct DockerCli;
 #[async_trait]
 impl ContainerRuntime for DockerCli {
     async fn docker(&self, args: &[&str]) -> Result<String, String> {
-        let output = crate::drivers::cmd::privileged_tokio("docker", args)
+        // Same privilege handling as the rest of the panel's docker calls.
+        let output = tokio::process::Command::from(crate::api::docker::docker_command(args))
             .output()
             .await
             .map_err(|e| format!("cannot run docker: {e}"))?;

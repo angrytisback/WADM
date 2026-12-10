@@ -673,6 +673,130 @@ pub async fn install_app(
     }
 }
 
+/// Adds the DKIM config volume to an installed mail stack's compose file.
+/// `Ok(None)` when it is already there; `Err` for a layout we do not recognise.
+fn add_config_volume(compose: &str) -> Result<Option<String>, ()> {
+    if compose.contains("/tmp/docker-mailserver") {
+        return Ok(None);
+    }
+    let mut lines: Vec<String> = compose.lines().map(str::to_string).collect();
+    let logs = lines
+        .iter()
+        .position(|l| l.trim() == "- maillogs:/var/log/mail")
+        .ok_or(())?;
+    // The top-level declaration has no indentation (service-level `volumes:` does).
+    let declaration = lines.iter().position(|l| l == "volumes:").ok_or(())?;
+    let indent: String = lines[logs]
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    let mount = format!("{indent}- maildconfig:/tmp/docker-mailserver");
+    // Insert the later line first so the earlier index stays valid.
+    if declaration > logs {
+        lines.insert(declaration + 1, "  maildconfig:".to_string());
+        lines.insert(logs + 1, mount);
+    } else {
+        lines.insert(logs + 1, mount);
+        lines.insert(declaration + 1, "  maildconfig:".to_string());
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    Ok(Some(out))
+}
+
+/// Brings an already installed mail stack up to date: adds the volume that keeps
+/// DKIM keys and re-creates the containers. Admin only.
+pub async fn update_mailserver_stack(
+    user: AuthenticatedUser,
+    audit: web::Data<Arc<AuditLogger>>,
+    job_manager: web::Data<Arc<crate::api::jobs::JobManager>>,
+) -> impl Responder {
+    const ACTION: &str = "APP_STACK_UPDATE";
+    if user.require_admin().is_err() {
+        audit.log_denied(
+            &user,
+            ACTION,
+            Some("mailserver"),
+            Some("Requires Admin role"),
+        );
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
+
+    let app_dir = get_apps_dir().join("mailserver");
+    let compose_file = app_dir.join("docker-compose.yml");
+    let current = match fs::read_to_string(&compose_file) {
+        Ok(c) => c,
+        Err(_) => {
+            return HttpResponse::NotFound().json(serde_json::json!({
+                "error": "The mail server is not installed",
+                "fix": "Install the Mailserver app first."
+            }))
+        }
+    };
+    let updated = match add_config_volume(&current) {
+        Ok(None) => {
+            return HttpResponse::Ok().json(serde_json::json!({ "status": "up_to_date" }));
+        }
+        Ok(Some(updated)) => updated,
+        Err(()) => {
+            return HttpResponse::Conflict().json(serde_json::json!({
+                "error": "The installed mail stack was customised and cannot be updated automatically",
+                "fix": "Add the volume maildconfig:/tmp/docker-mailserver to the mailserver service by hand, then restart the stack."
+            }));
+        }
+    };
+
+    // Replace the file in one step so a crash never leaves a half-written compose file.
+    let tmp = app_dir.join("docker-compose.yml.tmp");
+    if let Err(e) = fs::write(&tmp, &updated).and_then(|_| fs::rename(&tmp, &compose_file)) {
+        let _ = fs::remove_file(&tmp);
+        log::error!("Failed to update mailserver compose file: {}", e);
+        return HttpResponse::InternalServerError().json("Failed to write compose file");
+    }
+
+    let job = job_manager
+        .enqueue_job(
+            "app_update",
+            crate::api::jobs::JobTaskPayload::ComposeUp {
+                app_id: "mailserver".to_string(),
+                app_name: "Mailserver & Webmail".to_string(),
+                app_dir,
+            },
+        )
+        .await;
+    match job {
+        Ok(job_id) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                ACTION,
+                Some("mailserver"),
+                &user.client_ip,
+                "ACCEPTED",
+                Some(&format!(
+                    "Added the DKIM config volume; enqueued job {job_id}"
+                )),
+            );
+            HttpResponse::Accepted()
+                .json(serde_json::json!({ "job_id": job_id, "status": "accepted" }))
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                ACTION,
+                Some("mailserver"),
+                &user.client_ip,
+                "FAILED",
+                Some(&e),
+            );
+            HttpResponse::InternalServerError().json("Failed to queue the stack update")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -858,5 +982,42 @@ mod tests {
         ] {
             assert_eq!(require_mail_domain(bad), None, "{bad:?}");
         }
+    }
+
+    const OLD_COMPOSE: &str = "services:
+  mailserver:
+    volumes:
+      - maildata:/var/mail
+      - maillogs:/var/log/mail
+      - /etc/localtime:/etc/localtime:ro
+volumes:
+  maildata:
+  maillogs:
+";
+
+    #[test]
+    fn add_config_volume_inserts_mount_and_declaration() {
+        let out = add_config_volume(OLD_COMPOSE).unwrap().unwrap();
+        assert!(out.contains(
+            "      - maillogs:/var/log/mail\n      - maildconfig:/tmp/docker-mailserver\n"
+        ));
+        assert!(out.contains("\nvolumes:\n  maildconfig:\n  maildata:"));
+    }
+
+    #[test]
+    fn add_config_volume_is_idempotent() {
+        let once = add_config_volume(OLD_COMPOSE).unwrap().unwrap();
+        assert_eq!(add_config_volume(&once), Ok(None));
+    }
+
+    #[test]
+    fn add_config_volume_refuses_unknown_layouts() {
+        assert_eq!(add_config_volume("services:\n  other: {}\n"), Err(()));
+        assert_eq!(add_config_volume(""), Err(()));
+        // Mount present but no top-level declaration to pair it with: do not guess.
+        assert_eq!(
+            add_config_volume("services:\n  m:\n    volumes:\n      - maillogs:/var/log/mail\n"),
+            Err(())
+        );
     }
 }

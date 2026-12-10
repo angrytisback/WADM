@@ -75,6 +75,13 @@ pub enum JobTaskPayload {
         proxy_db: Arc<crate::proxy::db::ProxyDatabase>,
         fresh_install: bool,
     },
+    /// `docker compose up -d` for an existing app; unlike `AppInstall` a failure
+    /// neither removes the proxy route nor tears the running stack down.
+    ComposeUp {
+        app_id: String,
+        app_name: String,
+        app_dir: PathBuf,
+    },
     CommandExecution {
         cmd: String,
         args: Vec<String>,
@@ -414,6 +421,16 @@ impl JobManager {
                             );
                         }
                         res
+                    }
+                    JobTaskPayload::ComposeUp {
+                        app_id,
+                        app_name,
+                        app_dir,
+                    } => {
+                        Self::execute_app_install(
+                            &job_id, &app_id, &app_name, &app_dir, &db_clone, &tx_log,
+                        )
+                        .await
                     }
                     JobTaskPayload::CommandExecution {
                         cmd,
