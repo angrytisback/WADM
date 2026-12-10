@@ -5,6 +5,7 @@
 //! - C5: Default CORS fallback rejects public domains/IPs on ports 8168/5173 while allowing LAN/loopback/same-host
 //! - B3: Viewer blocked from `/api/logs`, `/api/audit-logs`, `/api/system/{users,groups,cron,hosts}`
 //! - B11: `/api/system/dns` degrades gracefully (200 OK) without `systemd-resolved`
+//! - `DELETE /api/system/groups/{name}`: Admin-only; protected and malformed names rejected before `groupdel`
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -680,6 +681,97 @@ async fn c4_db_data_and_backup_endpoints_and_service_logs_reject_viewer() {
         test::call_service(&app, query_req).await.status(),
         StatusCode::FORBIDDEN
     );
+}
+
+#[actix_web::test]
+async fn system_group_delete_enforces_role_name_and_protected_group_guards() {
+    // Every case below must be rejected by a guard that runs *before* `groupdel`,
+    // so this test never touches the host's real groups.
+    let dir = TempDir::new().expect("tempdir");
+    let user_db = build_test_user_db(&dir);
+    let audit_logger = build_audit_logger(&dir);
+
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(user_db))
+            .app_data(web::Data::new(audit_logger))
+            .app_data(web::Data::new(
+                wadm::drivers::DriverRegistry::detect_and_init(),
+            ))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let delete = |uri: &str, token: Option<&str>| {
+        let mut req = TestRequest::delete().uri(uri);
+        if let Some(t) = token {
+            req = req.insert_header((header::AUTHORIZATION, format!("Bearer {t}")));
+        }
+        req.to_request()
+    };
+
+    // Unauthenticated, Viewer and Operator are all rejected before any group logic runs.
+    let resp = test::call_service(&app, delete("/api/system/groups/e2e_custom_grp", None)).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    for (name, role) in [
+        ("viewer", UserRole::Viewer),
+        ("operator", UserRole::Operator),
+    ] {
+        let token = mint_wadm_token(name, role);
+        let resp = test::call_service(
+            &app,
+            delete("/api/system/groups/e2e_custom_grp", Some(&token)),
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "{name} must not delete system groups"
+        );
+    }
+
+    let admin_token = mint_wadm_token("admin", UserRole::Admin);
+
+    // Protected groups are refused with 400 and a message naming the group.
+    for protected in ["root", "sudo", "wheel", "docker", "shadow", "%20docker%20"] {
+        let uri = format!("/api/system/groups/{protected}");
+        let resp = test::call_service(&app, delete(&uri, Some(&admin_token))).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "protected group {protected} must be refused"
+        );
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        let msg = body["error"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("protected"),
+            "error for {protected} must explain the protection, got: {msg}"
+        );
+    }
+
+    // Malformed names never reach `groupdel`.
+    let too_long = "a".repeat(33);
+    for bad in [
+        "-leading_hyphen",
+        "has.dot",
+        "semi%3Bcolon",
+        "with%20space",
+        too_long.as_str(),
+    ] {
+        let uri = format!("/api/system/groups/{bad}");
+        let resp = test::call_service(&app, delete(&uri, Some(&admin_token))).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "invalid group name {bad} must be rejected"
+        );
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        let msg = body["error"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("Invalid group name"),
+            "error for {bad} must be a name-validation error, got: {msg}"
+        );
+    }
 }
 
 #[actix_web::test]

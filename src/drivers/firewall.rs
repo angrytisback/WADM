@@ -349,6 +349,79 @@ mod tests {
     }
 
     #[test]
+    fn port_number_accepts_only_plain_decimal_in_range() {
+        assert!(is_valid_port_number("1"));
+        assert!(is_valid_port_number("65535"));
+        assert!(!is_valid_port_number(""));
+        assert!(!is_valid_port_number("0"));
+        assert!(!is_valid_port_number("65536"));
+        // `u32::from_str` would accept a leading `+`; the digit guard must reject it.
+        assert!(!is_valid_port_number("+80"));
+        assert!(!is_valid_port_number("8 0"));
+        assert!(!is_valid_port_number("-1"));
+    }
+
+    #[test]
+    fn port_tokens_reject_each_invalid_endpoint_of_a_range() {
+        assert!(validate_ufw_port_tokens("allow 80/tcp").is_ok());
+        assert!(validate_ufw_port_tokens("allow 8000:8100/tcp").is_ok());
+        // A range whose start and end are equal is valid.
+        assert!(validate_ufw_port_tokens("allow 80:80/tcp").is_ok());
+        // Only the start invalid.
+        assert!(validate_ufw_port_tokens("allow 0:80/tcp").is_err());
+        // Only the end invalid.
+        assert!(validate_ufw_port_tokens("allow 80:99999/tcp").is_err());
+        // Reversed range.
+        let reversed = validate_ufw_port_tokens("allow 9000:8000/tcp").unwrap_err();
+        assert!(reversed.contains("start port exceeds end port"));
+        // Single out-of-range port.
+        assert!(validate_ufw_port_tokens("allow 99999/tcp").is_err());
+        assert!(validate_ufw_port_tokens("allow +80/tcp").is_err());
+    }
+
+    #[test]
+    fn port_tokens_skip_addresses_and_non_port_tokens() {
+        assert!(validate_ufw_port_tokens("allow from 192.168.1.0/24 to any port 22").is_ok());
+        assert!(validate_ufw_port_tokens("allow from 2001:db8::1").is_ok());
+        assert!(validate_ufw_port_tokens("allow from 10.0.0.1 proto tcp").is_ok());
+    }
+
+    #[test]
+    fn ufw_error_classification_matches_each_invalid_input_pattern() {
+        for stderr in [
+            "ERROR: Bad port '99999'",
+            "ERROR: Invalid port",
+            "ERROR: Wrong number of arguments",
+            "ERROR: Could not find a profile matching 'x'",
+            "ERROR: Not enough args",
+            "ERROR: Need 'to' or 'from' clause",
+            "Invalid position '9'",
+        ] {
+            assert!(
+                matches!(classify_ufw_error(stderr), AppError::InvalidInput(_)),
+                "{stderr} must be classified as invalid input"
+            );
+        }
+    }
+
+    #[test]
+    fn ufw_error_classification_keeps_other_failures_as_execution_errors() {
+        assert!(matches!(
+            classify_ufw_error("ERROR: problem running ufw-init"),
+            AppError::ExecutionFailed(_)
+        ));
+        assert!(matches!(
+            classify_ufw_error(""),
+            AppError::ExecutionFailed(_)
+        ));
+        // Surrounding whitespace is trimmed and the original message preserved.
+        match classify_ufw_error("  ERROR: Bad port  \n") {
+            AppError::InvalidInput(m) => assert_eq!(m, "ERROR: Bad port"),
+            other => panic!("unexpected classification: {other:?}"),
+        }
+    }
+
+    #[test]
     fn test_driver_backend_names() {
         let ufw = UfwDriver;
         assert_eq!(ufw.backend_name(), "ufw");
