@@ -75,6 +75,13 @@ pub enum JobTaskPayload {
         proxy_db: Arc<crate::proxy::db::ProxyDatabase>,
         fresh_install: bool,
     },
+    /// `docker compose up -d` for an existing app; unlike `AppInstall` a failure
+    /// neither removes the proxy route nor tears the running stack down.
+    ComposeUp {
+        app_id: String,
+        app_name: String,
+        app_dir: PathBuf,
+    },
     CommandExecution {
         cmd: String,
         args: Vec<String>,
@@ -84,6 +91,9 @@ pub enum JobTaskPayload {
     AcmeIssueCertificate {
         domain: String,
         email: String,
+        challenge: crate::ssl::AcmeChallengeKind,
+        /// Needed for DNS-01 only.
+        dns: Option<Arc<crate::dns::service::DnsService>>,
     },
     PluginInstall {
         plugin_id: String,
@@ -95,6 +105,18 @@ pub enum JobTaskPayload {
         plugin_id: String,
         manager: Arc<crate::plugins::PluginManager>,
     },
+    DnsPlanOp {
+        dns: Arc<crate::dns::service::DnsService>,
+        plan_id: String,
+        op: DnsOp,
+        overwrite: Vec<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DnsOp {
+    Apply,
+    Revert,
 }
 
 pub struct JobTask {
@@ -403,6 +425,16 @@ impl JobManager {
                         }
                         res
                     }
+                    JobTaskPayload::ComposeUp {
+                        app_id,
+                        app_name,
+                        app_dir,
+                    } => {
+                        Self::execute_app_install(
+                            &job_id, &app_id, &app_name, &app_dir, &db_clone, &tx_log,
+                        )
+                        .await
+                    }
                     JobTaskPayload::CommandExecution {
                         cmd,
                         args,
@@ -420,11 +452,17 @@ impl JobManager {
                         )
                         .await
                     }
-                    JobTaskPayload::AcmeIssueCertificate { domain, email } => {
+                    JobTaskPayload::AcmeIssueCertificate {
+                        domain,
+                        email,
+                        challenge,
+                        dns,
+                    } => {
                         if let (Some(cs), Some(s_db)) = (challenge_store.as_ref(), ssl_db.as_ref())
                         {
                             Self::execute_acme_issue(
-                                &job_id, &domain, &email, cs, s_db, &db_clone, &tx_log,
+                                &job_id, &domain, &email, challenge, dns, cs, s_db, &db_clone,
+                                &tx_log,
                             )
                             .await
                         } else {
@@ -447,6 +485,31 @@ impl JobManager {
                             &manager,
                         )
                         .await
+                    }
+                    JobTaskPayload::DnsPlanOp {
+                        dns,
+                        plan_id,
+                        op,
+                        overwrite,
+                    } => {
+                        let jid = job_id.clone();
+                        let jdb = db_clone.clone();
+                        let tx = tx_log.clone();
+                        let log = move |line: &str| {
+                            let _ = jdb.append_log(&jid, line);
+                            let _ = tx.send(JobLogEvent {
+                                job_id: jid.clone(),
+                                event_type: "log".to_string(),
+                                line: line.to_string(),
+                                status: "running".to_string(),
+                                progress: 50,
+                                timestamp: Utc::now().to_rfc3339(),
+                            });
+                        };
+                        match op {
+                            DnsOp::Apply => dns.run_apply(&plan_id, &overwrite, &log).await,
+                            DnsOp::Revert => dns.run_revert(&plan_id, &log).await,
+                        }
                     }
                     JobTaskPayload::PluginUninstall { plugin_id, manager } => {
                         crate::plugins::installer::uninstall_plugin(
@@ -863,10 +926,13 @@ impl JobManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_acme_issue(
         job_id: &str,
         domain: &str,
         email: &str,
+        challenge: crate::ssl::AcmeChallengeKind,
+        dns: Option<Arc<crate::dns::service::DnsService>>,
         challenge_store: &crate::ssl::AcmeChallengeStore,
         ssl_db: &Arc<crate::ssl::SslDatabase>,
         db: &Arc<JobDatabase>,
@@ -889,9 +955,27 @@ impl JobManager {
             });
         };
 
+        let dns_context = match (challenge, dns) {
+            (crate::ssl::AcmeChallengeKind::Dns01, Some(dns)) => {
+                let (provider, zone) = dns.zone_for(domain).await.map_err(|e| e.to_string())?;
+                Some(crate::ssl::acme::Dns01Context {
+                    provider,
+                    zone_id: zone.id,
+                    zone_name: zone.name,
+                    grace: std::time::Duration::from_secs(20),
+                })
+            }
+            (crate::ssl::AcmeChallengeKind::Dns01, None) => {
+                return Err("DNS-01 needs a connected DNS provider".to_string())
+            }
+            _ => None,
+        };
+
         let res = crate::ssl::acme::issue_letsencrypt_certificate(
             domain,
             email,
+            challenge,
+            dns_context,
             challenge_store,
             progress_cb,
         )
@@ -910,6 +994,10 @@ impl JobManager {
                 issuer: "Let's Encrypt",
                 expires_at: Some(res.expires_at),
             })
+            .map_err(|e| format!("Failed to update SSL database: {}", e))?;
+        // Renewal repeats the challenge that worked.
+        ssl_db
+            .set_challenge(challenge)
             .map_err(|e| format!("Failed to update SSL database: {}", e))?;
 
         // Same policy as the custom/self-signed paths: issuing a certificate never

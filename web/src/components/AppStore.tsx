@@ -20,6 +20,10 @@ import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
 import type { AppTemplate, AppInstallRequest } from '../types';
+import DnsSetupOffer from './DnsSetupOffer';
+
+// A real mail domain: at least two labels, letters/digits/hyphens.
+const MAIL_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
 interface AppStatus {
   installed: boolean;
@@ -36,7 +40,7 @@ interface CredentialState {
   internalPort?: number | null;
 }
 
-export const AppStore: React.FC = () => {
+export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 }) => {
   const [apps, setApps] = useState<AppTemplate[]>([]);
   const [statusMap, setStatusMap] = useState<Record<string, AppStatus>>({});
   const [loading, setLoading] = useState(true);
@@ -49,10 +53,20 @@ export const AppStore: React.FC = () => {
   const [accessMode, setAccessMode] = useState<'path' | 'subdomain'>('path');
   const [customDomain, setCustomDomain] = useState('');
   const [allowExposedPorts, setAllowExposedPorts] = useState(false);
+  const [mailDomain, setMailDomain] = useState('');
+  const [offerDomain, setOfferDomain] = useState<string | null>(null);
   const { confirm } = useModal();
   const installDialogRef = useRef<HTMLDialogElement>(null);
   const credsDialogRef = useRef<HTMLDialogElement>(null);
   const installTitleId = useId();
+  const mailDomainId = useId();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const credsTitleId = useId();
 
   useEffect(() => {
@@ -118,7 +132,31 @@ export const AppStore: React.FC = () => {
     setInstallModalApp(app);
     setAccessMode(app.default_access_mode || 'path');
     setCustomDomain('');
+    setMailDomain('');
     setAllowExposedPorts(false);
+  };
+
+  const isMailInstall = installModalApp?.id === 'mailserver';
+  const mailDomainInvalid = isMailInstall && !MAIL_DOMAIN.test(mailDomain.trim());
+
+  /** Waits for an install job and offers one-click DNS once the mail server is up. */
+  const offerDnsWhenDone = async (jobId: string, domain: string) => {
+    for (let attempt = 0; attempt < 450 && mounted.current; attempt++) {
+      await new Promise((r) => setTimeout(r, jobPollMs));
+      if (!mounted.current) return;
+      try {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        if (!res.ok) return;
+        const job: { status?: string } = await res.json();
+        if (job.status === 'completed') {
+          setOfferDomain(domain);
+          return;
+        }
+        if (job.status === 'failed') return;
+      } catch {
+        // keep trying; a brief network blip must not lose the offer
+      }
+    }
   };
 
   const handleConfirmInstall = async () => {
@@ -130,7 +168,12 @@ export const AppStore: React.FC = () => {
       return;
     }
 
-    if (accessMode === 'subdomain' && !customDomain.trim()) {
+    if (mailDomainInvalid) {
+      addToast('Please enter the domain your mail will use (e.g. example.com)', 'error');
+      return;
+    }
+
+    if (!isMailInstall && accessMode === 'subdomain' && !customDomain.trim()) {
       addToast('Please enter a valid subdomain (e.g. cloud.example.com)', 'error');
       return;
     }
@@ -141,8 +184,9 @@ export const AppStore: React.FC = () => {
 
     const payload: AppInstallRequest = {
       id: appId,
-      access_mode: accessMode,
-      domain: accessMode === 'subdomain' ? customDomain.trim() : undefined,
+      // The mail server is always reached through the path route; its domain is the mail domain.
+      access_mode: isMailInstall ? 'path' : accessMode,
+      domain: isMailInstall ? mailDomain.trim() : accessMode === 'subdomain' ? customDomain.trim() : undefined,
       allow_exposed_ports: allowExposedPorts,
       approved_ports: approvedPorts,
     };
@@ -160,6 +204,7 @@ export const AppStore: React.FC = () => {
       if (res.ok) {
         if (data && data.job_id) {
           trackJob(data.job_id, `Deploying ${appName}`);
+          if (appId === 'mailserver' && isAdmin()) void offerDnsWhenDone(data.job_id, mailDomain.trim());
         }
         addToast(typeof data === 'string' ? data : `${appName} deployment started`, 'success');
 
@@ -530,7 +575,26 @@ export const AppStore: React.FC = () => {
             </div>
 
             {/* Reverse Proxy Routing Configuration */}
-            {installModalApp.ports.internal_web_port && (
+            {isMailInstall && (
+              <div style={{ marginBottom: '1.5rem' }}>
+                <label htmlFor={mailDomainId} style={{ display: 'block', fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+                  Mail domain
+                </label>
+                <input
+                  id={mailDomainId}
+                  type="text"
+                  placeholder="example.com"
+                  value={mailDomain}
+                  onChange={(e) => setMailDomain(e.target.value)}
+                  style={{ width: '100%', background: '#020617', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '6px', color: '#fff', padding: '0.45rem 0.65rem', fontSize: '0.85rem', boxSizing: 'border-box' }}
+                />
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                  The domain your email addresses will use. After the install, WADM can set up its DNS records for you.
+                </div>
+              </div>
+            )}
+
+            {installModalApp.ports.internal_web_port && !isMailInstall && (
               <div style={{ marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
                   <FaShieldAlt style={{ color: 'var(--success)' }} />
@@ -718,7 +782,8 @@ export const AppStore: React.FC = () => {
                 onClick={handleConfirmInstall}
                 disabled={
                   (installModalApp.ports.exposed_network_ports.length > 0 && !allowExposedPorts) ||
-                  (accessMode === 'subdomain' && !customDomain.trim())
+                  mailDomainInvalid ||
+                  (!isMailInstall && accessMode === 'subdomain' && !customDomain.trim())
                 }
                 className="btn-primary"
                 style={{
@@ -728,7 +793,8 @@ export const AppStore: React.FC = () => {
                   padding: '0.5rem 1.25rem',
                   opacity:
                     (installModalApp.ports.exposed_network_ports.length > 0 && !allowExposedPorts) ||
-                    (accessMode === 'subdomain' && !customDomain.trim())
+                    mailDomainInvalid ||
+                    (!isMailInstall && accessMode === 'subdomain' && !customDomain.trim())
                       ? 0.5
                       : 1,
                 }}
@@ -738,6 +804,10 @@ export const AppStore: React.FC = () => {
               </button>
             </div>
         </dialog>
+      )}
+
+      {offerDomain && (
+        <DnsSetupOffer appId="mailserver" domain={offerDomain} onClose={() => setOfferDomain(null)} />
       )}
 
       {/* Credentials Modal */}

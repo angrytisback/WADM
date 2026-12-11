@@ -114,6 +114,7 @@ flowchart TD
 ```
 
 - `src/jobs/mod.rs` houses `JobDatabase`, `JobManager`, `JobTaskPayload`, and `JobLogEvent`, eliminating upward `src/ssl/renewal.rs -> src/api/jobs.rs` and `src/plugins/installer.rs -> src/api/jobs.rs` inversions (see [ADR-0004](adr/0004-modular-api-layer-boundaries.md)).
+- `src/dns/` is a provider-independent core (`DnsProvider` trait, pure planner, wizards, stored plans, DoH verification) with `cloudflare.rs` as its only provider; `src/ssl/dns01.rs` and `src/api/dns.rs` consume it, and apply/revert run as `JobManager` jobs (see [ADR-0008](adr/0008-dns-core-and-provider-credentials.md)).
 - `src/api/system/` decomposes system management into focused submodules (`cron.rs`, `hosts.rs`, `info.rs`, `power.rs`, `users.rs`, `mod.rs`) with blocking subprocess calls offloaded onto `tokio::task::spawn_blocking`.
 
 ---
@@ -136,11 +137,12 @@ Keys are generated automatically on first startup under `$WADM_DATA_DIR` with `0
 - `.wadm_jwt_secret` — 256-bit `OsRng` HS256 signing key (`src/api/auth.rs`).
 - `.korgan_ed25519.pem` — Ed25519 signing key for Korgan JWTs (`crates/korgan/src/bootstrap.rs`).
 - `.korgan_aes_master_key` — AES-256 master key for Korgan encrypted secrets (`crates/korgan/src/bootstrap.rs`).
+- `.wadm_dns_key` — AES-256-GCM key that encrypts the stored DNS provider token (`src/dns/credentials.rs`); on the file-API denylist.
 - `.wadm_setup_token` — One-time first-run setup token removed upon setup completion (`src/api/auth.rs`).
 
 ### Background Workers
 
-- `JobManager` (`src/jobs/mod.rs`): Single-consumer Tokio task processing package updates, DB backups, App Store installs, ACME issuance, and plugin installs/uninstalls, streaming output over `tokio::sync::broadcast` + SSE.
+- `JobManager` (`src/jobs/mod.rs`): Single-consumer Tokio task processing package updates, DB backups, App Store installs, ACME issuance (HTTP-01 or DNS-01), DNS plan apply/revert, and plugin installs/uninstalls, streaming output over `tokio::sync::broadcast` + SSE.
 - `EventWorker` & `RetentionGcWorker` (`src/korgan/lifecycle.rs`): Run inside WADM's Tokio runtime and drain cleanly on `CancellationToken` shutdown.
 - Telemetry loop (`src/api/monitor.rs`), certificate renewal daemon (`src/ssl/renewal.rs`), and cluster heartbeat auditor (`src/cluster/hub.rs`).
 

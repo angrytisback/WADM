@@ -5,7 +5,7 @@ use sysinfo::{Networks, System};
 use wadm::api::auth::load_auth_store;
 use wadm::api::monitor::AppState;
 use wadm::middleware::Auth;
-use wadm::{api, audit, auth, cluster, drivers, health_check, jobs, plugins, proxy, ssl};
+use wadm::{api, audit, auth, cluster, dns, drivers, health_check, jobs, plugins, proxy, ssl};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -121,6 +121,10 @@ async fn main() -> std::io::Result<()> {
     );
     let ssl_db_data = web::Data::new(ssl_db.clone());
 
+    let dns_service = dns::service::DnsService::open(&db_path)
+        .expect("Failed to initialize DNS credential store");
+    let dns_service_data = web::Data::new(dns_service.clone());
+
     let challenge_store = ssl::create_challenge_store();
     let challenge_store_data = web::Data::new(challenge_store.clone());
 
@@ -129,7 +133,7 @@ async fn main() -> std::io::Result<()> {
     let job_manager_data = web::Data::new(job_manager.clone());
 
     // Start auto-renewal daemon
-    ssl::renewal::start_renewal_daemon(ssl_db.clone(), job_manager);
+    ssl::renewal::start_renewal_daemon(ssl_db.clone(), job_manager, dns_service.clone());
 
     let user_db = std::sync::Arc::new(
         auth::UserDatabase::new(db_path.clone()).expect("Failed to initialize User database"),
@@ -139,6 +143,7 @@ async fn main() -> std::io::Result<()> {
     let audit_logger = std::sync::Arc::new(
         audit::AuditLogger::new(db_path.clone()).expect("Failed to initialize Audit database"),
     );
+    dns_service.attach_audit(audit_logger.clone());
     let audit_logger_data = web::Data::new(audit_logger);
 
     let cluster_db = std::sync::Arc::new(
@@ -204,6 +209,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(cluster_db_data.clone())
             .app_data(cluster_manager_data.clone())
             .app_data(ssl_db_data.clone())
+            .app_data(dns_service_data.clone())
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
             .app_data(korgan_state_data.clone())

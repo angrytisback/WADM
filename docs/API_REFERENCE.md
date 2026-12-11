@@ -229,6 +229,7 @@ Every file endpoint requires at least **Operator** (a Viewer receives `403`). A 
 | POST | `/api/ssl/certificates` | Operator | Issue or import a certificate. |
 | DELETE | `/api/ssl/certificates/{id}` | Operator | Delete a certificate. |
 | POST | `/api/ssl/renew` | Operator | Renew certificates. |
+| POST | `/api/ssl/letsencrypt` | Admin | Queue a Let's Encrypt job. Body `{domain, email, challenge?}`; `challenge` is `http-01` (default) or `dns-01`. `*.` domains require `dns-01` (`400` otherwise); `dns-01` without a connected provider answers `409` with a `fix` text; a domain outside the connected zones answers `400`. Returns `{job_id}`. |
 
 ### 2.18 Reverse Proxy
 
@@ -247,6 +248,25 @@ Every file endpoint requires at least **Operator** (a Viewer receives `403`). A 
 | POST | `/api/cluster/join` | Admin | Join the local node to a cluster. |
 | POST | `/api/cluster/leave` | Admin | Remove the local node from the cluster. |
 | GET | `/api/cluster/status` | Viewer | Return cluster health summary. |
+
+### 2.20 DNS (`/api/dns/*`)
+
+All DNS endpoints are **Admin** only. Errors are `{error, fix}` JSON; `409` means a precondition is missing (no provider connected, mailserver not running) and `fix` says what to do. The Cloudflare token is never returned.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/dns/providers` | `[{provider, connected}]`. |
+| PUT | `/api/dns/providers/cloudflare` | Body `{token}`. Verifies the token and zone permissions, stores it encrypted, returns `{zones}`. |
+| DELETE | `/api/dns/providers/cloudflare` | Forget the stored token. |
+| GET | `/api/dns/zones` | Zones the token can read. |
+| GET | `/api/dns/zones/{id}/records` | Records of one zone. |
+| POST | `/api/dns/plans` | Body `{kind: "panel"\|"mail", domain, host?, ip?, ip6?}`. Computes and stores a plan; writes nothing to DNS. A mail plan may generate the DKIM key and restart the `mailserver` container. |
+| GET | `/api/dns/plans/{id}` | Current plan with per-item state. |
+| POST | `/api/dns/plans/{id}/apply` | Body `{overwrite?: [item index]}`. Queues an apply job → `{job_id}`. |
+| POST | `/api/dns/plans/{id}/revert` | Queues a revert job (only items the plan created or updated). |
+| GET | `/api/dns/plans/{id}/verify` | Verification checklist `[{id, label, status: ok\|pending\|manual\|warn, fix?, link?}]`. |
+
+App Store addition: `POST /api/apps/mailserver/update-stack` (Admin) rewrites an existing Mailserver stack to the pinned image and config volume and re-runs `docker compose up`.
 
 ---
 

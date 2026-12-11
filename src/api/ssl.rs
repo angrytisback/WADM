@@ -11,6 +11,7 @@ use crate::auth::RequireAdmin;
 use crate::ssl::db::{CertMetaUpdate, SslConfig, SslDatabase};
 use crate::ssl::generator::generate_self_signed;
 use crate::ssl::tls::validate_and_parse_pem;
+use crate::ssl::AcmeChallengeKind;
 use crate::ssl::{get_cert_paths, get_certs_dir, AcmeChallengeStore};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -29,6 +30,9 @@ pub struct CustomCertRequest {
 pub struct LetsEncryptRequest {
     pub domain: String,
     pub email: String,
+    /// "http-01" (default) or "dns-01"; wildcard domains need "dns-01".
+    #[serde(default)]
+    pub challenge: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -248,10 +252,30 @@ pub async fn request_letsencrypt_cert(
     admin: RequireAdmin,
     job_manager: web::Data<Arc<JobManager>>,
     audit: web::Data<Arc<AuditLogger>>,
+    dns: Option<web::Data<Arc<crate::dns::service::DnsService>>>,
     body: web::Json<LetsEncryptRequest>,
 ) -> impl Responder {
     let domain = body.domain.trim().to_string();
     let email = body.email.trim().to_string();
+
+    let challenge = match body.challenge.as_deref() {
+        None => AcmeChallengeKind::Http01,
+        Some(name) => match AcmeChallengeKind::parse(name) {
+            Some(kind) => kind,
+            None => {
+                return HttpResponse::BadRequest().json(serde_json::json!({
+                    "error": "Unknown challenge type",
+                    "fix": "Use \"http-01\" or \"dns-01\"."
+                }))
+            }
+        },
+    };
+    if domain.starts_with("*.") && challenge != AcmeChallengeKind::Dns01 {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "Wildcard certificates need the DNS-01 challenge",
+            "fix": "Connect Cloudflare on the DNS page and choose DNS-01."
+        }));
+    }
 
     if domain.is_empty() {
         return HttpResponse::BadRequest().json(serde_json::json!({
@@ -259,7 +283,7 @@ pub async fn request_letsencrypt_cert(
         }));
     }
 
-    if !crate::ssl::is_valid_hostname_or_ip(&domain, false)
+    if !crate::ssl::is_valid_hostname_or_ip(&domain, challenge == AcmeChallengeKind::Dns01)
         || domain.parse::<std::net::IpAddr>().is_ok()
     {
         return HttpResponse::BadRequest().json(serde_json::json!({
@@ -273,12 +297,35 @@ pub async fn request_letsencrypt_cert(
         }));
     }
 
+    // DNS-01 writes records through the connected provider: check that up front so
+    // the admin hears about it now rather than from a failed background job.
+    let dns_service = match challenge {
+        AcmeChallengeKind::Http01 => None,
+        AcmeChallengeKind::Dns01 => {
+            let Some(service) = dns
+                .map(|d| d.get_ref().clone())
+                .filter(|d| d.is_connected())
+            else {
+                return HttpResponse::Conflict().json(serde_json::json!({
+                    "error": "No DNS provider is connected",
+                    "fix": "Connect Cloudflare on the DNS page first."
+                }));
+            };
+            if let Err(e) = service.zone_for(&domain).await {
+                return crate::api::dns::error_response(&e);
+            }
+            Some(service)
+        }
+    };
+
     match job_manager
         .enqueue_job(
             "acme_certificate_issue",
             JobTaskPayload::AcmeIssueCertificate {
                 domain: domain.clone(),
                 email: email.clone(),
+                challenge,
+                dns: dns_service,
             },
         )
         .await
