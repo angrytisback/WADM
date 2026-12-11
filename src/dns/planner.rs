@@ -412,6 +412,92 @@ mod tests {
         }
     }
 
+    fn with_priority(mut record: DesiredRecord, priority: u16) -> DesiredRecord {
+        record.priority = Some(priority);
+        record
+    }
+
+    fn existing_with_priority(
+        id: &str,
+        rtype: RecordType,
+        name: &str,
+        content: &str,
+        priority: u16,
+    ) -> DnsRecord {
+        let mut record = existing(id, rtype, name, content);
+        record.priority = Some(priority);
+        record
+    }
+
+    #[test]
+    fn cname_target_compares_case_and_trailing_dot_insensitively() {
+        let d = [desired(
+            RecordType::Cname,
+            "www.example.com",
+            "Host.Example.NET",
+        )];
+        let e = [existing(
+            "1",
+            RecordType::Cname,
+            "www.example.com",
+            "host.example.net.",
+        )];
+        assert_eq!(
+            plan("example.com", &d, &e).unwrap()[0].action,
+            PlanAction::Unchanged
+        );
+    }
+
+    #[test]
+    fn mx_and_srv_differ_by_priority_or_target() {
+        for rtype in [RecordType::Mx, RecordType::Srv] {
+            let d = [with_priority(
+                desired(rtype, "example.com", "mail.example.com"),
+                10,
+            )];
+            let same = [existing_with_priority(
+                "1",
+                rtype,
+                "example.com",
+                "mail.example.com.",
+                10,
+            )];
+            assert_eq!(
+                plan("example.com", &d, &same).unwrap()[0].action,
+                PlanAction::Unchanged,
+                "{rtype:?} identical"
+            );
+            let other_priority = [existing_with_priority(
+                "1",
+                rtype,
+                "example.com",
+                "mail.example.com",
+                20,
+            )];
+            assert!(
+                matches!(
+                    plan("example.com", &d, &other_priority).unwrap()[0].action,
+                    PlanAction::Conflict { .. }
+                ),
+                "{rtype:?} priority differs"
+            );
+            let other_target = [existing_with_priority(
+                "1",
+                rtype,
+                "example.com",
+                "other.example.com",
+                10,
+            )];
+            assert!(
+                matches!(
+                    plan("example.com", &d, &other_target).unwrap()[0].action,
+                    PlanAction::Conflict { .. }
+                ),
+                "{rtype:?} target differs"
+            );
+        }
+    }
+
     #[test]
     fn plan_rejects_name_outside_zone() {
         let r = plan(
