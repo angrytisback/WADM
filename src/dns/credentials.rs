@@ -114,6 +114,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn debug_output_never_shows_key_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let cipher = CredentialCipher::load_or_create(dir.path()).unwrap();
+        assert_eq!(format!("{cipher:?}"), "CredentialCipher([REDACTED])");
+    }
+
+    #[test]
+    fn unreadable_key_path_is_reported_as_a_read_error_not_regenerated() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the key file should be: reading fails with a non-NotFound error.
+        std::fs::create_dir(CredentialCipher::key_path(dir.path())).unwrap();
+        let err = CredentialCipher::load_or_create(dir.path()).unwrap_err();
+        assert!(err.contains("cannot read DNS key file"), "{err}");
+    }
+
+    #[test]
     fn cipher_round_trips_and_uses_fresh_nonce() {
         let dir = tempfile::tempdir().unwrap();
         let cipher = CredentialCipher::load_or_create(dir.path()).unwrap();
