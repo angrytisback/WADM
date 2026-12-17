@@ -5,8 +5,9 @@
 //! SSE progress) and leaves an audit trail.
 
 use actix_web::{web, HttpResponse, Responder};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::audit::AuditLogger;
@@ -28,6 +29,8 @@ pub struct SitesState {
     pub driver: Arc<dyn SiteRuntimeDriver>,
     /// Serializes "check busy + mark busy" so two requests cannot start overlapping operations.
     op_lock: Mutex<()>,
+    /// Directory holding one folder per site; lets operators be pointed at a site's files.
+    sites_root: Option<PathBuf>,
 }
 
 impl SitesState {
@@ -41,7 +44,23 @@ impl SitesState {
             proxy,
             driver,
             op_lock: Mutex::new(()),
+            sites_root: None,
         }
+    }
+
+    pub fn with_sites_root(mut self, root: PathBuf) -> Self {
+        self.sites_root = Some(root);
+        self
+    }
+
+    fn docroot(&self, site: &Site) -> Option<String> {
+        let root = self.sites_root.as_ref()?;
+        is_valid_site_id(&site.id).then(|| {
+            root.join(&site.id)
+                .join("public")
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 
     /// Sites left `creating`/`updating` by a crash or restart can no longer be progressing;
@@ -61,6 +80,26 @@ impl SitesState {
                     .is_ok()
             })
             .count()
+    }
+}
+
+/// A site as the API returns it. `docroot` is only revealed to operators and admins.
+#[derive(Serialize)]
+struct SiteView<'a> {
+    #[serde(flatten)]
+    site: &'a Site,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    docroot: Option<String>,
+}
+
+fn view<'a>(state: &SitesState, user: &AuthenticatedUser, site: &'a Site) -> SiteView<'a> {
+    SiteView {
+        site,
+        docroot: user
+            .require_operator()
+            .is_ok()
+            .then(|| state.docroot(site))
+            .flatten(),
     }
 }
 
@@ -229,16 +268,25 @@ pub async fn get_runtimes(state: web::Data<SitesState>) -> impl Responder {
     }))
 }
 
-pub async fn list_sites(state: web::Data<SitesState>) -> impl Responder {
+pub async fn list_sites(user: AuthenticatedUser, state: web::Data<SitesState>) -> impl Responder {
     match state.db.list() {
-        Ok(sites) => HttpResponse::Ok().json(sites),
+        Ok(sites) => HttpResponse::Ok().json(
+            sites
+                .iter()
+                .map(|s| view(&state, &user, s))
+                .collect::<Vec<_>>(),
+        ),
         Err(e) => error_response(&e),
     }
 }
 
-pub async fn get_site(path: web::Path<String>, state: web::Data<SitesState>) -> impl Responder {
+pub async fn get_site(
+    user: AuthenticatedUser,
+    path: web::Path<String>,
+    state: web::Data<SitesState>,
+) -> impl Responder {
     match load_site(&state, &path) {
-        Ok(site) => HttpResponse::Ok().json(site),
+        Ok(site) => HttpResponse::Ok().json(view(&state, &user, &site)),
         Err(e) => error_response(&e),
     }
 }

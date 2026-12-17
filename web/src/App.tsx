@@ -92,6 +92,7 @@ function MainContent() {
   const [activeTab, setActiveTab] = useState<string>(() => getTabFromHash());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [plugins, setPlugins] = useState<PluginRuntimeInfo[]>([]);
+  const [filesPath, setFilesPath] = useState<string | undefined>(undefined);
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname);
   const { addToast } = useToast();
   const {
@@ -258,8 +259,13 @@ function MainContent() {
               case 'ssl': return isAdmin() ? <SSLManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
-              case 'sites': return <Sites />;
-              case 'files': return (canOperate() || isAdmin()) ? <FileExplorer /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
+              case 'sites': return (
+                <Sites
+                  onNavigate={selectTab}
+                  onOpenFiles={(path) => { setFilesPath(path); selectTab('files'); }}
+                />
+              );
+              case 'files': return (canOperate() || isAdmin()) ? <FileExplorer key={filesPath ?? '/'} initialPath={filesPath} /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               default: return <Dashboard stats={stats} onNavigate={selectTab} />;
             }
           })()}

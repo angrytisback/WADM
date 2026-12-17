@@ -164,7 +164,10 @@ fn harness() -> Harness {
         config: Mutex::new(None),
         reject_config: Mutex::new(None),
     });
-    let state = web::Data::new(SitesState::new(db.clone(), proxy, driver.clone()));
+    let state = web::Data::new(
+        SitesState::new(db.clone(), proxy, driver.clone())
+            .with_sites_root(dir.path().join("sites")),
+    );
     let audit = Arc::new(AuditLogger::new(dir.path().join("audit.db")).unwrap());
     let job_db = Arc::new(JobDatabase::new(dir.path().join("jobs.db")).unwrap());
     let jobs = JobManager::new(job_db);
@@ -942,4 +945,34 @@ async fn logs_endpoint_validates_kind_and_site() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[actix_web::test]
+async fn docroot_is_only_revealed_to_operators() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    for (role, expected) in [
+        (UserRole::Viewer, false),
+        (UserRole::Operator, true),
+        (UserRole::Admin, true),
+    ] {
+        for uri in ["/api/sites".to_string(), format!("/api/sites/{id}")] {
+            let resp = test::call_service(&app, req("GET", &uri, Some(role), None)).await;
+            let body: Value = test::read_body_json(resp).await;
+            let site = if body.is_array() { &body[0] } else { &body };
+            assert_eq!(site["domain"], "conf.example.com");
+            match site.get("docroot").and_then(Value::as_str) {
+                Some(path) => {
+                    assert!(expected, "{role:?} must not see the docroot");
+                    assert!(
+                        path.ends_with(&format!("{id}/public"))
+                            || path.ends_with(&format!("{id}\\public")),
+                        "{path}"
+                    );
+                }
+                None => assert!(!expected, "{role:?} should see the docroot"),
+            }
+        }
+    }
 }

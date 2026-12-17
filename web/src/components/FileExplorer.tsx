@@ -17,8 +17,8 @@ interface FileInfo {
   modified_at: string;
 }
 
-export const FileExplorer: React.FC = () => {
-  const [currentPath, setCurrentPath] = useState('/');
+export const FileExplorer: React.FC<{ initialPath?: string }> = ({ initialPath }) => {
+  const [currentPath, setCurrentPath] = useState(initialPath || '/');
   const [files, setFiles] = useState<FileInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingFile, setEditingFile] = useState<string | null>(null);

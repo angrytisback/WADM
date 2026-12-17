@@ -177,11 +177,12 @@ async fn main() -> std::io::Result<()> {
         sites_db.clone(),
         proxy_db.clone(),
         std::sync::Arc::new(sites::container_driver::ContainerSiteDriver::new(
-            sites_root,
+            sites_root.clone(),
             sites_db,
             proxy_db.clone(),
         )),
-    );
+    )
+    .with_sites_root(sites_root);
     let recovered = sites_state.recover_interrupted();
     if recovered > 0 {
         log::warn!("Marked {recovered} interrupted site operation(s) as failed");

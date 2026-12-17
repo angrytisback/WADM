@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { FaGlobe, FaPlay, FaStop, FaSyncAlt, FaTrash, FaPlus, FaSlidersH, FaSpinner, FaCog } from 'react-icons/fa';
+import { FaGlobe, FaPlay, FaStop, FaSyncAlt, FaTrash, FaPlus, FaSlidersH, FaSpinner, FaCog, FaCloud, FaLock, FaFolderOpen } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
 import { DialogShell } from './DialogShell';
 import { SiteConfigDialog } from './SiteConfigDialog';
+import DnsSetupOffer from './DnsSetupOffer';
 import type {
   Site,
   SiteCreateRequest,
@@ -270,7 +271,15 @@ const SwitchRuntimeDialog: React.FC<SwitchDialogProps> = ({ site, catalog, onClo
   );
 };
 
-export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
+interface SitesProps {
+  pollMs?: number;
+  /** Switches the panel to another tab (e.g. `ssl`). */
+  onNavigate?: (tab: string) => void;
+  /** Opens the file explorer at an absolute path. */
+  onOpenFiles?: (path: string) => void;
+}
+
+export const Sites: React.FC<SitesProps> = ({ pollMs = 5000, onNavigate, onOpenFiles }) => {
   const { addToast } = useToast();
   const { trackJob } = useJobs();
   const { canOperate, isAdmin } = useAuth();
@@ -283,6 +292,8 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<Site | null>(null);
   const [configuring, setConfiguring] = useState<Site | null>(null);
+  const [dnsFor, setDnsFor] = useState<Site | null>(null);
+  const admin = isAdmin();
 
   const refresh = useCallback(async () => {
     try {
@@ -503,6 +514,36 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
                       >
                         <FaSlidersH />
                       </button>{' '}
+                      {site.docroot && onOpenFiles && (
+                      <button
+                          type="button"
+                          className="btn secondary"
+                          aria-label={`Open files of ${site.domain}`}
+                          onClick={() => onOpenFiles(site.docroot!)}
+                        >
+                          <FaFolderOpen />
+                        </button>
+                      )}{' '}
+                      {admin && (
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          aria-label={`Configure DNS for ${site.domain}`}
+                          onClick={() => setDnsFor(site)}
+                        >
+                          <FaCloud />
+                        </button>
+                      )}{' '}
+                      {admin && onNavigate && (
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          aria-label={`Manage SSL certificates for ${site.domain}`}
+                          onClick={() => onNavigate('ssl')}
+                        >
+                          <FaLock />
+                        </button>
+                      )}{' '}
                       <button
                         type="button"
                         className="btn secondary"
@@ -532,6 +573,9 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
 
       {creating && catalog && (
         <CreateSiteDialog catalog={catalog} onClose={() => setCreating(false)} onSubmit={createSite} />
+      )}
+      {dnsFor && (
+        <DnsSetupOffer appId={`site-${dnsFor.id}`} kind="host" domain={dnsFor.domain} onClose={() => setDnsFor(null)} />
       )}
       {configuring && (
         <SiteConfigDialog

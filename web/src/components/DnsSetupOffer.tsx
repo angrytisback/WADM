@@ -15,6 +15,8 @@ import PlanPreviewDialog from './PlanPreviewDialog';
 
 interface DnsSetupOfferProps {
     appId: string;
+    /** 'host' plans plain A/AAAA records pointing the domain at this server (used by sites). */
+    kind?: 'host';
     /** The domain the service was installed for. */
     domain: string;
     onClose: () => void;
@@ -61,7 +63,7 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
     );
 }
 
-export default function DnsSetupOffer({ appId, domain, onClose, pollMs = 1500 }: DnsSetupOfferProps) {
+export default function DnsSetupOffer({ appId, kind, domain, onClose, pollMs = 1500 }: DnsSetupOfferProps) {
     const [step, setStep] = useState<Step>({ name: 'loading' });
     const alive = useRef(true);
 
@@ -76,9 +78,11 @@ export default function DnsSetupOffer({ appId, domain, onClose, pollMs = 1500 }:
         setStep({ name: 'planning' });
         try {
             const created = await createPlan(
-                appId === 'mailserver'
-                    ? { kind: 'mail', domain }
-                    : { kind: 'app', app_id: appId, domain },
+                kind === 'host'
+                    ? { kind: 'panel', domain }
+                    : appId === 'mailserver'
+                      ? { kind: 'mail', domain }
+                      : { kind: 'app', app_id: appId, domain },
             );
             if (alive.current) setStep({ name: 'preview', plan: created });
         } catch (err) {
@@ -91,7 +95,7 @@ export default function DnsSetupOffer({ appId, domain, onClose, pollMs = 1500 }:
                 setStep({ name: 'error', message: 'Could not reach the WADM server', fix: 'Check your connection and try again.' });
             }
         }
-    }, [appId, domain]);
+    }, [appId, kind, domain]);
 
     useEffect(() => {
         let cancelled = false;
@@ -156,7 +160,12 @@ export default function DnsSetupOffer({ appId, domain, onClose, pollMs = 1500 }:
         return <PlanPreviewDialog plan={step.plan} onApply={(o) => apply(step.plan, o)} onCancel={onClose} />;
     }
 
-    const title = appId === 'mailserver' ? 'Set up DNS for your mail server' : `Set up DNS for ${appId}`;
+    const title =
+        kind === 'host'
+            ? `Set up DNS for ${domain}`
+            : appId === 'mailserver'
+              ? 'Set up DNS for your mail server'
+              : `Set up DNS for ${appId}`;
     return (
         <Shell title={title}>
             {(step.name === 'loading' || step.name === 'planning') && <p>Preparing the DNS records for {domain}…</p>}

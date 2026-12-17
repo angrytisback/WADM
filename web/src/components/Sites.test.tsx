@@ -6,11 +6,20 @@ import { Sites } from './Sites';
 const trackJob = vi.fn();
 const confirm = vi.fn();
 let operator = true;
+let admin = false;
 
 vi.mock('../context/ToastContext', () => ({ useToast: () => ({ addToast: vi.fn() }) }));
 vi.mock('../context/JobContext', () => ({ useJobs: () => ({ trackJob }) }));
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({ canOperate: () => operator, isAdmin: () => false }),
+  useAuth: () => ({ canOperate: () => operator, isAdmin: () => admin }),
+}));
+vi.mock('./DnsSetupOffer', () => ({
+  default: ({ domain, kind, onClose }: { domain: string; kind?: string; onClose: () => void }) => (
+    <div role="dialog" aria-label="dns offer">
+      dns {kind} {domain}
+      <button onClick={onClose}>close offer</button>
+    </div>
+  ),
 }));
 vi.mock('../context/ModalContext', () => ({ useModal: () => ({ confirm }) }));
 
@@ -45,6 +54,7 @@ let configError: unknown;
 
 beforeEach(() => {
   operator = true;
+  admin = false;
   sitesList = [site];
   configError = null;
   savedConfig = {
@@ -224,6 +234,39 @@ describe('Sites', () => {
     expect(screen.queryByRole('tab', { name: /php settings/i })).not.toBeInTheDocument();
     await userEvent.click(await screen.findByRole('tab', { name: /logs/i }));
     expect(screen.queryByRole('option', { name: /php error log/i })).not.toBeInTheDocument();
+  });
+
+  it('offers DNS and SSL shortcuts to admins only', async () => {
+    const navigate = vi.fn();
+    const { unmount } = render(<Sites pollMs={10_000} onNavigate={navigate} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    expect(screen.queryByRole('button', { name: /configure dns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ssl/i })).not.toBeInTheDocument();
+    unmount();
+
+    admin = true;
+    render(<Sites pollMs={10_000} onNavigate={navigate} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /configure dns for blog/i }));
+    expect(await screen.findByRole('dialog', { name: 'dns offer' })).toHaveTextContent('dns host blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /close offer/i }));
+    await userEvent.click(screen.getByRole('button', { name: /ssl certificates for blog/i }));
+    expect(navigate).toHaveBeenCalledWith('ssl');
+  });
+
+  it('opens the file explorer at the docroot when the server provides one', async () => {
+    const openFiles = vi.fn();
+    sitesList = [{ ...site, docroot: '/var/lib/wadm/sites/aaaaaaaaaaaa/public' }];
+    render(<Sites pollMs={10_000} onOpenFiles={openFiles} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /open files of blog/i }));
+    expect(openFiles).toHaveBeenCalledWith('/var/lib/wadm/sites/aaaaaaaaaaaa/public');
+  });
+
+  it('has no Open Files button without a docroot', async () => {
+    render(<Sites pollMs={10_000} onOpenFiles={vi.fn()} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    expect(screen.queryByRole('button', { name: /open files/i })).not.toBeInTheDocument();
   });
 
   it('disables creation when Docker is unavailable', async () => {

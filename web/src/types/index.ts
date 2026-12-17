@@ -338,6 +338,8 @@ export interface Site {
     last_error: string | null;
     created_at: string;
     updated_at: string;
+    /** Host path of the document root; only sent to operators and admins. */
+    docroot?: string;
 }
 
 export interface SiteRuntimeCatalog {
