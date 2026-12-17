@@ -42,6 +42,12 @@ beforeEach(() => {
 });
 
 describe('DnsSetupOffer', () => {
+  it('plans host records for a plain site domain', async () => {
+    render(<DnsSetupOffer appId="site-abc" kind="host" domain="blog.example.com" onClose={vi.fn()} pollMs={5} />);
+    await waitFor(() => expect(api.createPlan).toHaveBeenCalledWith({ kind: 'panel', domain: 'blog.example.com' }));
+    expect(await screen.findByRole('button', { name: /apply changes/i })).toBeInTheDocument();
+  });
+
   it('shows the connect step first when Cloudflare is not connected', async () => {
     api.getProviders.mockResolvedValue([{ provider: 'cloudflare', connected: false }]);
     api.connectCloudflare.mockResolvedValue({ zones: [{ id: 'z', name: 'example.com' }] });

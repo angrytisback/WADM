@@ -320,3 +320,63 @@ export interface ProxyRoute {
 }
 
 
+
+export type SiteRuntimeKind = 'static' | 'php_nginx';
+export type SiteStatusValue = 'creating' | 'running' | 'stopped' | 'updating' | 'error';
+
+export interface Site {
+    id: string;
+    domain: string;
+    runtime_kind: SiteRuntimeKind;
+    nginx_version: string;
+    php_version: string | null;
+    local_port: number;
+    memory_limit_mb: number;
+    cpus: number;
+    ssl_enabled: boolean;
+    status: SiteStatusValue;
+    last_error: string | null;
+    created_at: string;
+    updated_at: string;
+    /** Host path of the document root; only sent to operators and admins. */
+    docroot?: string;
+}
+
+export interface SiteRuntimeCatalog {
+    nginx: string[];
+    php: string[];
+    default_nginx: string;
+    default_php: string;
+    docker_available: boolean;
+}
+
+export interface SiteCreateRequest {
+    domain: string;
+    runtime_kind: SiteRuntimeKind;
+    nginx_version?: string;
+    php_version?: string;
+    memory_limit_mb?: number;
+    cpus?: number;
+}
+
+export interface SiteRuntimeUpdate {
+    nginx_version?: string;
+    php_version?: string;
+    memory_limit_mb?: number;
+    cpus?: number;
+}
+
+export interface SitePhpSettings {
+    memory_limit: string;
+    upload_max_filesize: string;
+    post_max_size: string;
+    max_execution_time: number;
+    display_errors: boolean;
+}
+
+export interface SiteConfig {
+    php: SitePhpSettings;
+    custom_nginx: string;
+}
+
+export type SiteLogKind = 'access' | 'error' | 'php-fpm';

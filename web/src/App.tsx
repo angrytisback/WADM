@@ -23,6 +23,9 @@ import { TerminalProvider } from './context/TerminalContext';
 import { ServerStatusProvider } from './context/ServerStatusContext';
 import { ServerStatusOverlay } from './components/ServerStatusOverlay';
 import { ClusterProvider } from './context/ClusterContext';
+import { LayoutProvider, useLayout } from './context/LayoutContext';
+import { SidebarNav } from './components/SidebarNav';
+import { DEFAULT_NAV_GROUPS, PINNED_GROUP_ID } from './utils/layout';
 import { HeaderNodeSwitcher } from './components/HeaderNodeSwitcher';
 
 // Code-split heavy administrative & IAM tab panels to optimize initial bundle size & TTI
@@ -39,6 +42,7 @@ const AuditLogs = lazy(() => import('./components/AuditLogs'));
 const UserManagement = lazy(() => import('./components/UserManagement'));
 const SSLManagement = lazy(() => import('./components/SSLManagement'));
 const DnsManagement = lazy(() => import('./components/DnsManagement'));
+const Sites = lazy(() => import('./components/Sites').then(m => ({ default: m.Sites })));
 const AppStore = lazy(() => import('./components/AppStore').then(m => ({ default: m.AppStore })));
 const FileExplorer = lazy(() => import('./components/FileExplorer').then(m => ({ default: m.FileExplorer })));
 const GpuMonitor = lazy(() => import('./components/GpuMonitor'));
@@ -55,9 +59,9 @@ import {
   FaTachometerAlt, FaChartPie, FaInfoCircle, FaBoxOpen,
   FaCogs, FaShieldAlt, FaDocker, FaDatabase, FaTerminal,
   FaCog, FaSignOutAlt, FaBars, FaTimes, FaExclamationTriangle,
-  FaListUl, FaLayerGroup, FaStore, FaFolderOpen, FaPuzzlePiece, FaPlug,
+  FaListUl, FaLayerGroup, FaStore, FaGlobe, FaFolderOpen, FaPuzzlePiece, FaPlug,
   FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip,
-  FaUserShield, FaCloud
+  FaUserShield, FaCloud, FaPen, FaCheck, FaUndo
 } from 'react-icons/fa';
 
 function getTabFromHash(): string {
@@ -88,8 +92,12 @@ function MainContent() {
   const [activeTab, setActiveTab] = useState<string>(() => getTabFromHash());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [plugins, setPlugins] = useState<PluginRuntimeInfo[]>([]);
+  const [filesPath, setFilesPath] = useState<string | undefined>(undefined);
   const [routePath, setRoutePath] = useState<string>(() => window.location.pathname);
   const { addToast } = useToast();
+  const {
+    editMode, setEditMode, navGroups, moveNavItem, togglePinNavItem, toggleHideNavItem, resetLayout,
+  } = useLayout();
 
   const selectTab = useCallback((tab: string) => {
     setActiveTab(tab);
@@ -251,7 +259,13 @@ function MainContent() {
               case 'ssl': return isAdmin() ? <SSLManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
-              case 'files': return (canOperate() || isAdmin()) ? <FileExplorer /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
+              case 'sites': return (
+                <Sites
+                  onNavigate={selectTab}
+                  onOpenFiles={(path) => { setFilesPath(path); selectTab('files'); }}
+                />
+              );
+              case 'files': return (canOperate() || isAdmin()) ? <FileExplorer key={filesPath ?? '/'} initialPath={filesPath} /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               default: return <Dashboard stats={stats} onNavigate={selectTab} />;
             }
           })()}
@@ -456,6 +470,7 @@ function MainContent() {
     { id: 'firewall', label: 'Firewall', icon: FaShieldAlt, privileged: true },
     { id: 'docker', label: 'Docker', icon: FaDocker, privileged: true },
     { id: 'database', label: 'Database', icon: FaDatabase, privileged: true, operatorOnly: true },
+    { id: 'sites', label: 'Sites / Web', icon: FaGlobe },
     { id: 'appstore', label: 'App Store', icon: FaStore },
     { id: 'files', label: 'File Explorer', icon: FaFolderOpen, operatorOnly: true },
     { id: 'terminal', label: 'Terminal', icon: FaTerminal, adminOnly: true },
@@ -481,6 +496,43 @@ function MainContent() {
     if (item) return item.label;
     return effectiveTab.charAt(0).toUpperCase() + effectiveTab.slice(1);
   };
+
+  const navById = new Map(NAV_ITEMS.map((i) => [i.id, i]));
+  const extensionPluginTabs = plugins.filter((p) => p.state === 'running');
+  const visibleNavGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => navById.has(i.id) && (editMode || !i.hidden)),
+    }))
+    .filter((g) => {
+      if (g.items.length > 0) return true;
+      if (g.id === 'extensions') return extensionPluginTabs.length > 0;
+      if (g.id === PINNED_GROUP_ID) return false;
+      // In Edit Mode keep drop targets for groups that normally have visible entries.
+      const def = DEFAULT_NAV_GROUPS.find((d) => d.id === g.id);
+      return editMode && !!def && def.items.some((id) => navById.has(id));
+    });
+
+  const runningPluginTabs = extensionPluginTabs.map(p => (
+    <button
+      type="button"
+      key={`plugin-${p.manifest.id}`}
+      className={`nav-link ${effectiveTab === `plugin-${p.manifest.id}` ? 'active' : ''}`}
+      onClick={() => { selectTab(`plugin-${p.manifest.id}`); setMobileMenuOpen(false); }}
+      style={{
+        width: '100%',
+        textAlign: 'left',
+        background: effectiveTab === `plugin-${p.manifest.id}` ? undefined : 'transparent'
+      }}
+      title={`Running plugin: ${p.manifest.name}`}
+    >
+      <FaPlug style={{ fontSize: '1rem', minWidth: '18px', color: 'var(--accent-color)' }} />
+      <span style={{ fontSize: '0.86rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {p.manifest.ui.title || p.manifest.name}
+      </span>
+      <span style={{ marginLeft: 'auto', width: '7px', height: '7px', borderRadius: '50%', background: 'var(--success)' }} />
+    </button>
+  ));
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', width: '100%', position: 'relative' }}>
@@ -514,48 +566,21 @@ function MainContent() {
           </button>
         </div>
 
-        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.15rem', overflowY: 'auto' }} className="custom-scroll">
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.25rem', letterSpacing: '0.06em' }}>MAIN</div>
-          {NAV_ITEMS.filter(i => ['dashboard', 'cluster', 'usage', 'gpu', 'info'].includes(i.id)).map(item => renderNavItem(item))}
-          
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>RESOURCES</div>
-          {NAV_ITEMS.filter(i => ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'appstore', 'files'].includes(i.id)).map(item => renderNavItem(item))}
-          
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>TOOLS</div>
-          {NAV_ITEMS.filter(i => ['terminal', 'logs', 'audit', 'users', 'dns', 'ssl', 'settings'].includes(i.id)).map(item => renderNavItem(item))}
-
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>KORGAN IAM</div>
-          {NAV_ITEMS.filter(i => ['iam-overview', 'korgan-users'].includes(i.id)).map(item => renderNavItem(item))}
-
-          {korganAuthenticated && (
-            <>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>ACCOUNT</div>
-              {NAV_ITEMS.filter(i => i.id === 'account-security').map(item => renderNavItem(item))}
-            </>
-          )}
-
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 700, padding: '0.35rem 0.75rem', marginTop: '0.6rem', letterSpacing: '0.06em' }}>EXTENSIONS</div>
-          {NAV_ITEMS.filter(i => ['plugins'].includes(i.id)).map(item => renderNavItem(item))}
-          {plugins.filter(p => p.state === 'running').map(p => (
-            <button
-              type="button"
-              key={`plugin-${p.manifest.id}`}
-              className={`nav-link ${effectiveTab === `plugin-${p.manifest.id}` ? 'active' : ''}`}
-              onClick={() => { selectTab(`plugin-${p.manifest.id}`); setMobileMenuOpen(false); }}
-              style={{
-                width: '100%',
-                textAlign: 'left',
-                background: effectiveTab === `plugin-${p.manifest.id}` ? undefined : 'transparent'
-              }}
-              title={`Running plugin: ${p.manifest.name}`}
-            >
-              <FaPlug style={{ fontSize: '1rem', minWidth: '18px', color: 'var(--accent-color)' }} />
-              <span style={{ fontSize: '0.86rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {p.manifest.ui.title || p.manifest.name}
-              </span>
-              <span style={{ marginLeft: 'auto', width: '7px', height: '7px', borderRadius: '50%', background: 'var(--success)' }} />
-            </button>
-          ))}
+        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.15rem', overflowY: 'auto' }} className="custom-scroll" aria-label="Main navigation">
+          <SidebarNav
+            layoutGroups={navGroups}
+            visibleGroups={visibleNavGroups}
+            editMode={editMode}
+            labelOf={(id) => navById.get(id)?.label ?? id}
+            renderItem={(id) => {
+              const item = navById.get(id);
+              return item ? renderNavItem(item) : null;
+            }}
+            renderGroupFooter={(groupId) => groupId === 'extensions' ? runningPluginTabs : null}
+            onMove={(drop) => moveNavItem(drop.id, drop.toGroupId, drop.toIndex)}
+            onTogglePin={togglePinNavItem}
+            onToggleHide={toggleHideNavItem}
+          />
         </nav>
 
         <div style={{ padding: '0.75rem 0.25rem 0.25rem', borderTop: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -587,6 +612,29 @@ function MainContent() {
             <HeaderNodeSwitcher onOpenClusterTab={() => selectTab('cluster')} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            {editMode && (
+              <button
+                type="button"
+                className="btn-text"
+                onClick={resetLayout}
+                title="Restore the default sidebar and dashboard layout"
+                style={{ fontSize: '0.82rem', padding: '0.4rem 0.7rem', display: 'flex', gap: '0.4rem', alignItems: 'center' }}
+              >
+                <FaUndo aria-hidden="true" />
+                <span>Reset Layout</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={editMode ? 'btn-primary' : 'btn-text'}
+              aria-pressed={editMode}
+              onClick={() => setEditMode(!editMode)}
+              title={editMode ? 'Finish customizing the layout' : 'Rearrange the sidebar and dashboard'}
+              style={{ fontSize: '0.82rem', padding: '0.4rem 0.7rem', display: 'flex', gap: '0.4rem', alignItems: 'center' }}
+            >
+              {editMode ? <FaCheck aria-hidden="true" /> : <FaPen aria-hidden="true" />}
+              <span>{editMode ? 'Done' : 'Edit Layout'}</span>
+            </button>
             {/* RBAC Session Badge */}
             {authUser && (
               <div className="glass-panel" style={{
@@ -677,9 +725,11 @@ function App() {
                     <StatsProvider>
                       <TerminalProvider>
                         <JobProvider>
-                          <ServerStatusOverlay />
-                          <StepUpModal />
-                          <MainContent />
+                          <LayoutProvider>
+                            <ServerStatusOverlay />
+                            <StepUpModal />
+                            <MainContent />
+                          </LayoutProvider>
                         </JobProvider>
                       </TerminalProvider>
                     </StatsProvider>
