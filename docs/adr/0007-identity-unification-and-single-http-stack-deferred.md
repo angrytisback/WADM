@@ -22,7 +22,7 @@ When identity is unified, the intended path is incremental:
 2. Make the panel's login use Korgan and import existing WADM users (password hashes can be verified once and re-hashed; TOTP secrets copied) while `wadm-auth.json`/`wadm_token` clients keep working through a compatibility window.
 3. Retire the HS256 path and the duplicated audit trail.
 
-The Actix/Axum merge should follow, not precede, that work: moving handlers to a single framework is safest once the characterization (27), security-hardening, bridge and 232-test E2E suites guard behavior.
+The Actix/Axum merge should follow, not precede, that work: moving handlers to a single framework is safest once the characterization, security-hardening, bridge and 236-test E2E suites guard behavior.
 
 ## Consequences
 

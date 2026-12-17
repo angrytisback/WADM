@@ -2,7 +2,7 @@
 
 > **Version:** v0.99.0 (with embedded Korgan IAM v0.26.1)
 > **Workspace:** Cargo workspace (`wadm` Rust 2021 / Actix-Web 4 + `crates/korgan` Rust 2024 / Axum 0.8 + `web/` React 19 / Vite 7 SPA via `rust-embed`)
-> **Updated:** 2026-12-07
+> **Updated:** 2026-12-17
 
 ---
 
@@ -40,11 +40,14 @@ wadm/
 │   │   ├── config.rs               # Dual-backend config (SQLite+Memory default, Postgres+Redis optional)
 │   │   └── lifecycle.rs            # EventWorker, RetentionGcWorker, graceful shutdown drain
 │   ├── api/                        # WADM REST & WebSocket controllers
+│   ├── apps/                       # App Store templates & manifest definitions (manifest.rs)
 │   ├── auth/                       # UserDatabase (SQLite), Argon2id, RBAC, extract_client_ip, startup purge
 │   ├── audit/                      # SQLite WAL audit logger
+│   ├── characterization_tests.rs   # Characterization tests for core WADM behaviors
 │   ├── cluster/                    # Reverse WebSocket cluster hub & agent tunnel
 │   ├── dns/                        # Provider-independent DNS core: planner, wizards, stored plans, Cloudflare provider, verification
 │   ├── drivers/                    # OS trait abstractions (APT/DNF/Pacman, systemd, UFW, memory, network)
+│   ├── jobs/                       # Asynchronous JobManager, JobDatabase, and SSE log broadcasting
 │   ├── plugins/                    # Out-of-process UDS JSON-RPC 2.0 plugin host & store
 │   ├── proxy/                      # Embedded asset server + reverse proxy
 │   └── ssl/                        # Rustls TLS, self-signed rcgen, Let's Encrypt instant-acme
@@ -62,7 +65,7 @@ wadm/
 ## 3. Dual-Backend Storage & Lifecycle
 
 - **Default (Zero-External-Dependency Mode):**
-  - WADM operational state: `$WADM_DATA_DIR/wadm.db` (SQLite WAL).
+  - WADM operational state: `$WADM_DATA_DIR/wadm.db` (SQLite WAL with `busy_timeout = 5000`).
   - Korgan IAM state: `$WADM_DATA_DIR/korgan.db` (separate SQLite WAL with `busy_timeout = 5000` to prevent writer lock contention) + in-process concurrency-safe memory token/rate-limiter stores.
   - Auto-persisted Ed25519 signing key (`.korgan_ed25519.pem`) and AES-256 master key (`.korgan_aes_master_key`) in `$WADM_DATA_DIR` (mode `0o600`).
 - **External Scale Mode:**

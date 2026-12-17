@@ -202,7 +202,7 @@ The App Store installs applications as native services or Docker containers. The
 
 Only public IPv4/IPv6 addresses are ever published; behind NAT, pass or configure the public address. Records are created unproxied and carry the comment `managed by wadm`.
 
-### 4.7 Reverse Proxy Routing
+### 4.8 Reverse Proxy Routing
 
 When WADM runs behind Nginx or Caddy:
 

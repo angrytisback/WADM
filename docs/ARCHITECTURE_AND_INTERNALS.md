@@ -23,6 +23,7 @@ wadm/
 │   ├── audit/                      # SQLite WAL audit logger
 │   ├── auth/                       # UserDatabase (SQLite), Argon2id, RBAC, extract_client_ip, startup purge
 │   ├── cluster/                    # Reverse WebSocket cluster hub & headless node agent
+│   ├── dns/                        # Provider-independent DNS core (planner, wizards, stored plans, Cloudflare, DoH)
 │   ├── drivers/                    # OS trait adapters (APT/DNF/Pacman, systemd, UFW, MySQL/Postgres)
 │   ├── jobs/                       # Asynchronous JobManager, JobDatabase, and SSE log broadcasting
 │   ├── korgan/                     # In-process Korgan integration (bridge, config, cors, admin_api, cli, lifecycle)

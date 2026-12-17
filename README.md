@@ -28,6 +28,8 @@ flowchart TD
             JOB["Asynchronous Job Runner\nSQLite WAL · SSE Stream"]
             RPROXY["Internal Reverse Proxy Router\nSubpath /apps/ & Subdomain Routing"]
             TLS["Native TLS / ACME Engine\nRustls · Instant-ACME Let's Encrypt"]
+            DNS["One-click DNS\nCloudflare · DoH Verify"]
+            KORGAN["Korgan IAM Bridge\nAxum 0.8 · EdDSA · Passkeys"]
             PLUGIN["Plugin Supervisor\nUDS JSON-RPC 2.0 Host"]
         end
 
@@ -47,7 +49,7 @@ flowchart TD
     end
 
     subgraph ExternalServices["External Network"]
-        ACME["Let's Encrypt CA\nHTTP-01 ACME Challenge"]
+        ACME["Let's Encrypt CA\nHTTP-01 / DNS-01 ACME"]
         STORE["Remote Plugin / App Store\nHTTPS Manifests & Tarballs"]
     end
 
@@ -209,6 +211,7 @@ docker run -d \
 | `DOCKER_GID` | Group id of `/var/run/docker.sock` on the host; `docker-compose.yml` passes it via `group_add` so the non-root panel user can reach Docker. |
 | `WADM_ACME_STAGING` | Set to `1` to use the Let's Encrypt staging directory. |
 | `WADM_ACME_DIRECTORY_URL` / `WADM_ACME_CA_FILE` | Point ACME at a private CA such as Pebble and trust its root certificate (testing). |
+| `WADM_CLOUDFLARE_API_BASE` / `WADM_DOH_BASE` | Override Cloudflare API and DNS-over-HTTPS endpoints (testing). |
 
 Passwords must be at least 12 characters; panel usernames are stored lower-case and are unique case-insensitively. Issuing or uploading a certificate never switches the panel to HTTPS by itself: use **Enable HTTPS** and restart WADM.
 
@@ -261,7 +264,7 @@ The WADM binary runs under a dedicated `wadm` system user. Host operations (serv
 
 ## API Reference
 
-All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/api/auth/setup/init`, `/api/auth/setup/confirm`, and `/api/health`) require a valid WADM HS256 JWT or bridged Korgan EdDSA JWT. For the complete endpoint catalog—including all 42 embedded Korgan `/api/v1/*` routes and `/api/korgan/*` admin endpoints—see [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
+All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/api/auth/setup/init`, `/api/auth/setup/confirm`, and `/api/health`) require a valid WADM HS256 JWT or bridged Korgan EdDSA JWT. For the complete endpoint catalog—including all 34 `/api/v1/*` routes (+ 8 operational/docs routes = 42 bridged Korgan routes) and `/api/korgan/*` admin endpoints—see [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
 | Method | Endpoint                          | Role Required | Description                                  |
 |--------|-----------------------------------|---------------|----------------------------------------------|
@@ -274,9 +277,12 @@ All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/a
 | GET    | `/api/docker/containers`          | Viewer        | List Docker containers and stats             |
 | POST   | `/api/docker/{id}/{action}`       | Operator      | Start, stop, restart, or remove a container  |
 | GET    | `/api/apps/templates`             | Viewer        | List App Store templates                     |
+| GET    | `/api/apps/status`                | Viewer        | List installed app statuses (secret-free)    |
 | POST   | `/api/apps/install`               | Operator      | Deploy an App Store container stack          |
 | GET    | `/api/apps/{id}/credentials`      | Admin         | Retrieve credentials for a deployed app      |
 | POST   | `/api/apps/{id}/uninstall`        | Operator      | Uninstall an application stack and volumes   |
+| POST   | `/api/ssl/letsencrypt`            | Admin         | Queue Let's Encrypt (`http-01` or `dns-01`)  |
+| POST   | `/api/dns/plans`                  | Admin         | Preview a panel or mail DNS record plan      |
 | GET    | `/api/jobs/{id}/stream`           | Operator      | Server-Sent Events stream for background job |
 | GET    | `/api/cluster/nodes`              | Viewer        | List federated cluster nodes                 |
 | POST   | `/api/cluster/nodes/generate-token` | Admin       | Generate a cluster agent join token          |
@@ -296,7 +302,7 @@ All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/a
 - [docs/USER_AND_INTEGRATION_GUIDE.md](docs/USER_AND_INTEGRATION_GUIDE.md) — Deployment, CLI, environment variables, and IAM/SSL guide
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md) — Complete WADM, Korgan Admin, and Korgan `/api/v1/*` endpoint reference
 - [docs/GLOSSARY.md](docs/GLOSSARY.md) — Canonical domain and security terminology
-- [docs/adr/](docs/adr/) — Architecture Decision Records (`0001`–`0004`)
+- [docs/adr/](docs/adr/) — Architecture Decision Records (`0001`–`0008`)
 
 ---
 

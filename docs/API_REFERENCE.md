@@ -226,9 +226,9 @@ Every file endpoint requires at least **Operator** (a Viewer receives `403`). A 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
 | GET | `/api/ssl/certificates` | Viewer | List managed certificates. |
-| POST | `/api/ssl/certificates` | Operator | Issue or import a certificate. |
-| DELETE | `/api/ssl/certificates/{id}` | Operator | Delete a certificate. |
-| POST | `/api/ssl/renew` | Operator | Renew certificates. |
+| POST | `/api/ssl/certificates` | Admin | Issue or import a certificate. |
+| DELETE | `/api/ssl/certificates/{id}` | Admin | Delete a certificate. |
+| POST | `/api/ssl/renew` | Admin | Renew certificates. |
 | POST | `/api/ssl/letsencrypt` | Admin | Queue a Let's Encrypt job. Body `{domain, email, challenge?}`; `challenge` is `http-01` (default) or `dns-01`. `*.` domains require `dns-01` (`400` otherwise); `dns-01` without a connected provider answers `409` with a `fix` text; a domain outside the connected zones answers `400`. Returns `{job_id}`. |
 
 ### 2.18 Reverse Proxy
@@ -276,17 +276,17 @@ Base path: `/api/korgan`. All routes require HS256 JWT. Roles as stated.
 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
-| GET | `/api/korgan/status` | Viewer | Return embedded Korgan IAM status (version, health, user count, key rotation info). |
+| GET | `/api/korgan/status` | Admin | Return embedded Korgan IAM status (version, health, user count, key rotation info). |
 | POST | `/api/korgan/bootstrap` | Admin | Bootstrap Korgan IAM: create initial admin user and provision signing keys. |
 | POST | `/api/korgan/audit/verify` | Admin | Verify the integrity of the Korgan audit log chain. Returns verification result and any broken link indices. |
-| GET | `/api/korgan/audit-logs` | Viewer | List Korgan audit log entries (proxied from the embedded IAM). |
+| GET | `/api/korgan/audit-logs` | Admin | List Korgan audit log entries (proxied from the embedded IAM). |
 | POST | `/api/korgan/users/{id}/unlock` | Admin | Unlock a Korgan user account that was locked after failed login attempts. |
 
 ---
 
 ## 4. Embedded Korgan IAM API (`/api/v1/*`)
 
-Base path: `/api/v1`. All routes accept EdDSA JWT unless noted. Routes marked "none" are unauthenticated. Route count: **34**.
+Base path: `/api/v1`. All routes accept EdDSA JWT unless noted. Routes marked "none" are unauthenticated. Route count: **34** `/api/v1/*` endpoints (plus 8 operational/docs routes in §4.9 = **42** total bridged routes).
 
 ### 4.1 Auth (`/api/v1/auth/*`)
 

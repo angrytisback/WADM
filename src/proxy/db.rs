@@ -31,6 +31,7 @@ impl ProxyDatabase {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS proxy_routes (
                  id TEXT PRIMARY KEY,
                  app_id TEXT NOT NULL,

@@ -70,6 +70,7 @@ impl SslDatabase {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS ssl_config (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
                  enabled BOOLEAN NOT NULL DEFAULT 0,
