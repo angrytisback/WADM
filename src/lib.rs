@@ -12,6 +12,7 @@ pub mod korgan;
 pub mod middleware;
 pub mod plugins;
 pub mod proxy;
+pub mod sites;
 pub mod ssl;
 
 pub async fn health_check() -> impl Responder {
