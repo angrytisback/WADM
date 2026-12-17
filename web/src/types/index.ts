@@ -363,3 +363,18 @@ export interface SiteRuntimeUpdate {
     memory_limit_mb?: number;
     cpus?: number;
 }
+
+export interface SitePhpSettings {
+    memory_limit: string;
+    upload_max_filesize: string;
+    post_max_size: string;
+    max_execution_time: number;
+    display_errors: boolean;
+}
+
+export interface SiteConfig {
+    php: SitePhpSettings;
+    custom_nginx: string;
+}
+
+export type SiteLogKind = 'access' | 'error' | 'php-fpm';

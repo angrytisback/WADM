@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { FaGlobe, FaPlay, FaStop, FaSyncAlt, FaTrash, FaPlus, FaSlidersH, FaSpinner } from 'react-icons/fa';
+import { FaGlobe, FaPlay, FaStop, FaSyncAlt, FaTrash, FaPlus, FaSlidersH, FaSpinner, FaCog } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import { useJobs } from '../context/JobContext';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
+import { DialogShell } from './DialogShell';
+import { SiteConfigDialog } from './SiteConfigDialog';
 import type {
   Site,
   SiteCreateRequest,
@@ -44,16 +46,6 @@ const badgeStyle: React.CSSProperties = {
   border: '1px solid var(--border-color, rgba(148,163,184,0.35))',
 };
 
-const overlayStyle: React.CSSProperties = {
-  position: 'fixed',
-  inset: 0,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  background: 'rgba(0,0,0,0.55)',
-  zIndex: 1000,
-};
-
 async function readError(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json();
@@ -66,29 +58,6 @@ async function readError(res: Response, fallback: string): Promise<string> {
 function isBusy(site: Site): boolean {
   return site.status === 'creating' || site.status === 'updating';
 }
-
-interface DialogShellProps {
-  title: string;
-  titleId: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}
-
-const DialogShell: React.FC<DialogShellProps> = ({ title, titleId, onClose, children }) => (
-  <div style={overlayStyle} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-    <dialog
-      open
-      aria-labelledby={titleId}
-      className="glass-panel"
-      style={{ position: 'static', width: 'min(32rem, 92vw)', padding: '1.5rem', color: 'inherit' }}
-    >
-      <h3 id={titleId} style={{ marginTop: 0 }}>
-        {title}
-      </h3>
-      {children}
-    </dialog>
-  </div>
-);
 
 interface RuntimeFieldsProps {
   catalog: SiteRuntimeCatalog;
@@ -313,6 +282,7 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<Site | null>(null);
+  const [configuring, setConfiguring] = useState<Site | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -535,6 +505,15 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
                       </button>{' '}
                       <button
                         type="button"
+                        className="btn secondary"
+                        aria-label={`Configure ${site.domain}`}
+                        disabled={isBusy(site)}
+                        onClick={() => setConfiguring(site)}
+                      >
+                        <FaCog />
+                      </button>{' '}
+                      <button
+                        type="button"
                         className="btn danger"
                         aria-label={`Delete ${site.domain}`}
                         disabled={isBusy(site)}
@@ -553,6 +532,13 @@ export const Sites: React.FC<{ pollMs?: number }> = ({ pollMs = 5000 }) => {
 
       {creating && catalog && (
         <CreateSiteDialog catalog={catalog} onClose={() => setCreating(false)} onSubmit={createSite} />
+      )}
+      {configuring && (
+        <SiteConfigDialog
+          site={configuring}
+          hasPhp={configuring.runtime_kind === 'php_nginx'}
+          onClose={() => setConfiguring(null)}
+        />
       )}
       {switching && catalog && (
         <SwitchRuntimeDialog

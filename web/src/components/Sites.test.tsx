@@ -40,10 +40,23 @@ const site = {
 
 let calls: Array<{ url: string; method: string; body: unknown }>;
 let sitesList: unknown[];
+let savedConfig: unknown;
+let configError: unknown;
 
 beforeEach(() => {
   operator = true;
   sitesList = [site];
+  configError = null;
+  savedConfig = {
+    php: {
+      memory_limit: '256M',
+      upload_max_filesize: '64M',
+      post_max_size: '64M',
+      max_execution_time: 60,
+      display_errors: false,
+    },
+    custom_nginx: '',
+  };
   calls = [];
   trackJob.mockReset();
   confirm.mockReset();
@@ -55,6 +68,13 @@ beforeEach(() => {
       calls.push({ url, method, body });
       const json = (b: unknown, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => b });
       if (url === '/api/sites/runtimes') return json(catalog);
+      if (url.endsWith('/config') && method === 'GET') return json(savedConfig);
+      if (url.endsWith('/config') && method === 'PUT') {
+        if (configError) return json(configError, false);
+        savedConfig = body;
+        return json(body);
+      }
+      if (url.includes('/logs?')) return json({ kind: 'error', content: 'boom line 1\nboom line 2' });
       if (url === '/api/sites' && method === 'GET') return json(sitesList);
       if (url === '/api/sites' && method === 'POST') return json({ job_id: 'job-1', site }, true);
       if (method === 'PATCH' || method === 'POST' || method === 'DELETE') return json({ job_id: 'job-2', site });
@@ -157,6 +177,53 @@ describe('Sites', () => {
     await userEvent.click(screen.getByRole('button', { name: /delete blog/i }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('edits PHP settings and saves them', async () => {
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /configure blog/i }));
+    const mem = await screen.findByLabelText('memory_limit');
+    await userEvent.clear(mem);
+    await userEvent.type(mem, '512M');
+    await userEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const put = calls.find((c) => c.method === 'PUT');
+    expect(put?.url).toBe('/api/sites/aaaaaaaaaaaa/config');
+    expect(put?.body).toMatchObject({ php: { memory_limit: '512M' }, custom_nginx: '' });
+  });
+
+  it('shows the line-level diagnostics when nginx rejects the rules', async () => {
+    configError = { error: 'Invalid configuration', detail: 'unknown directive "bogus"', line: 3 };
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /configure blog/i }));
+    await userEvent.click(await screen.findByRole('tab', { name: /nginx rules/i }));
+    await userEvent.type(screen.getByLabelText('Custom Nginx rules'), 'bogus on;');
+    await userEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Line 3');
+    expect(alert).toHaveTextContent('unknown directive "bogus"');
+  });
+
+  it('shows the selected log and reloads it when the file changes', async () => {
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /configure blog/i }));
+    await userEvent.click(await screen.findByRole('tab', { name: /logs/i }));
+    expect(await screen.findByLabelText('Log output')).toHaveTextContent('boom line 2');
+    await userEvent.selectOptions(screen.getByLabelText('Log file'), 'access');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('kind=access'))).toBe(true));
+  });
+
+  it('hides the PHP tab and log for static sites', async () => {
+    sitesList = [{ ...site, runtime_kind: 'static', php_version: null }];
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /configure blog/i }));
+    expect(screen.queryByRole('tab', { name: /php settings/i })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('tab', { name: /logs/i }));
+    expect(screen.queryByRole('option', { name: /php error log/i })).not.toBeInTheDocument();
   });
 
   it('disables creation when Docker is unavailable', async () => {
