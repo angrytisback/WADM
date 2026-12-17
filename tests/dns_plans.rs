@@ -539,6 +539,7 @@ async fn a_plan_interrupted_by_a_restart_can_be_applied_again() {
         zone_id: "zone1".into(),
         zone_name: "example.com".into(),
         kind: PlanKind::Panel,
+        app_id: None,
         items: vec![StoredItem {
             item: PlanItem {
                 index: 0,

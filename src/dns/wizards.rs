@@ -261,6 +261,106 @@ pub fn mail_records(
     Ok(records)
 }
 
+/// Builds desired DNS records for an App Store template deployed on `domain`.
+///
+/// Web apps (`internal_web_port.is_some()`) automatically receive `A`/`AAAA` records
+/// for `domain` unless the manifest already declares an `A`/`AAAA` record for
+/// `{{DOMAIN}}`. Any `dns_records` entries in the manifest are interpolated with
+/// `{{DOMAIN}}`, `{{HOST}}`, `{{PUBLIC_IP}}`, and `{{PUBLIC_IP6}}`.
+pub fn app_records(
+    domain: &str,
+    v4: Option<Ipv4Addr>,
+    v6: Option<Ipv6Addr>,
+    template: &crate::apps::manifest::AppTemplate,
+) -> Result<Vec<DesiredRecord>, DnsError> {
+    let domain = normalize_name(domain)?;
+    let (v4, v6) = public_only(v4, v6);
+    if v4.is_none() && v6.is_none() {
+        return Err(DnsError::Invalid("public_ip_required".into()));
+    }
+
+    let mut records = Vec::new();
+    let has_root_a = template.dns_records.iter().any(|r| {
+        r.rtype.eq_ignore_ascii_case("A") && (r.name == "{{DOMAIN}}" || r.name == "{{HOST}}")
+    });
+    let has_root_aaaa = template.dns_records.iter().any(|r| {
+        r.rtype.eq_ignore_ascii_case("AAAA") && (r.name == "{{DOMAIN}}" || r.name == "{{HOST}}")
+    });
+
+    if template.ports.internal_web_port.is_some() {
+        if let Some(ip) = v4 {
+            if !has_root_a {
+                records.push(address_record(RecordType::A, &domain, ip.to_string()));
+            }
+        }
+        if let Some(ip) = v6 {
+            if !has_root_aaaa {
+                records.push(address_record(RecordType::Aaaa, &domain, ip.to_string()));
+            }
+        }
+    }
+
+    let ip4_str = v4.map(|ip| ip.to_string());
+    let ip6_str = v6.map(|ip| ip.to_string());
+
+    for req in &template.dns_records {
+        let rtype = match req.rtype.to_ascii_uppercase().as_str() {
+            "A" => RecordType::A,
+            "AAAA" => RecordType::Aaaa,
+            "CNAME" => RecordType::Cname,
+            "MX" => RecordType::Mx,
+            "TXT" => RecordType::Txt,
+            "SRV" => RecordType::Srv,
+            other => {
+                return Err(DnsError::Invalid(format!(
+                    "unsupported DNS record type '{other}' in app manifest '{}'",
+                    template.id
+                )))
+            }
+        };
+
+        if req.content.contains("{{PUBLIC_IP}}") && ip4_str.is_none() {
+            continue;
+        }
+        if req.content.contains("{{PUBLIC_IP6}}") && ip6_str.is_none() {
+            continue;
+        }
+
+        let name = normalize_name(
+            &req.name
+                .replace("{{DOMAIN}}", &domain)
+                .replace("{{HOST}}", &domain),
+        )?;
+        let mut content = req
+            .content
+            .replace("{{DOMAIN}}", &domain)
+            .replace("{{HOST}}", &domain);
+        if let Some(ref ip) = ip4_str {
+            content = content.replace("{{PUBLIC_IP}}", ip);
+        }
+        if let Some(ref ip6) = ip6_str {
+            content = content.replace("{{PUBLIC_IP6}}", ip6);
+        }
+
+        records.push(DesiredRecord {
+            rtype,
+            name,
+            content,
+            ttl: 300,
+            priority: req.priority,
+            proxied: false,
+        });
+    }
+
+    if records.is_empty() {
+        return Err(DnsError::Invalid(format!(
+            "app '{}' has no DNS records to configure",
+            template.id
+        )));
+    }
+    Ok(records)
+}
+
 /// Runs `docker` commands; abstracted so the DKIM flow can be tested without Docker.
 #[async_trait]
 pub trait ContainerRuntime: Send + Sync {
@@ -776,5 +876,90 @@ mod tests {
                 has_config_volume: false
             }
         );
+    }
+
+    #[test]
+    fn app_records_generates_a_and_aaaa_for_web_apps_without_custom_dns() {
+        let nextcloud = crate::apps::manifest::get_app_templates()
+            .into_iter()
+            .find(|t| t.id == "nextcloud")
+            .expect("nextcloud template");
+        let recs = app_records(
+            "cloud.example.com",
+            Some("203.0.113.5".parse().unwrap()),
+            Some("2001:db8::5".parse().unwrap()),
+            &nextcloud,
+        )
+        .unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(
+            (
+                recs[0].rtype,
+                recs[0].name.as_str(),
+                recs[0].content.as_str()
+            ),
+            (RecordType::A, "cloud.example.com", "203.0.113.5")
+        );
+        assert_eq!(
+            (
+                recs[1].rtype,
+                recs[1].name.as_str(),
+                recs[1].content.as_str()
+            ),
+            (RecordType::Aaaa, "cloud.example.com", "2001:db8::5")
+        );
+    }
+
+    #[test]
+    fn app_records_interpolates_manifest_dns_requirements() {
+        let mut tpl = crate::apps::manifest::get_app_templates()
+            .into_iter()
+            .find(|t| t.id == "nextcloud")
+            .unwrap();
+        tpl.dns_records
+            .push(crate::apps::manifest::DnsRecordRequirement {
+                rtype: "TXT".to_string(),
+                name: "_verify.{{DOMAIN}}".to_string(),
+                content: "ip={{PUBLIC_IP}}".to_string(),
+                priority: None,
+                reason: None,
+            });
+        let recs = app_records(
+            "cloud.example.com",
+            Some("203.0.113.5".parse().unwrap()),
+            None,
+            &tpl,
+        )
+        .unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].rtype, RecordType::A);
+        assert_eq!(
+            (
+                recs[1].rtype,
+                recs[1].name.as_str(),
+                recs[1].content.as_str()
+            ),
+            (
+                RecordType::Txt,
+                "_verify.cloud.example.com",
+                "ip=203.0.113.5"
+            )
+        );
+    }
+
+    #[test]
+    fn app_records_rejects_non_web_app_without_dns_records() {
+        let wg = crate::apps::manifest::get_app_templates()
+            .into_iter()
+            .find(|t| t.id == "wireguard")
+            .expect("wireguard template");
+        let err = app_records(
+            "vpn.example.com",
+            Some("203.0.113.5".parse().unwrap()),
+            None,
+            &wg,
+        )
+        .unwrap_err();
+        assert!(matches!(err, DnsError::Invalid(_)));
     }
 }

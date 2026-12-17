@@ -54,7 +54,7 @@ export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 })
   const [customDomain, setCustomDomain] = useState('');
   const [allowExposedPorts, setAllowExposedPorts] = useState(false);
   const [mailDomain, setMailDomain] = useState('');
-  const [offerDomain, setOfferDomain] = useState<string | null>(null);
+  const [offerDns, setOfferDns] = useState<{ appId: string; domain: string } | null>(null);
   const { confirm } = useModal();
   const installDialogRef = useRef<HTMLDialogElement>(null);
   const credsDialogRef = useRef<HTMLDialogElement>(null);
@@ -139,8 +139,8 @@ export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 })
   const isMailInstall = installModalApp?.id === 'mailserver';
   const mailDomainInvalid = isMailInstall && !MAIL_DOMAIN.test(mailDomain.trim());
 
-  /** Waits for an install job and offers one-click DNS once the mail server is up. */
-  const offerDnsWhenDone = async (jobId: string, domain: string) => {
+  /** Waits for an install job and offers one-click DNS once the service is up. */
+  const offerDnsWhenDone = async (jobId: string, appId: string, domain: string) => {
     for (let attempt = 0; attempt < 450 && mounted.current; attempt++) {
       await new Promise((r) => setTimeout(r, jobPollMs));
       if (!mounted.current) return;
@@ -149,7 +149,7 @@ export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 })
         if (!res.ok) return;
         const job: { status?: string } = await res.json();
         if (job.status === 'completed') {
-          setOfferDomain(domain);
+          setOfferDns({ appId, domain });
           return;
         }
         if (job.status === 'failed') return;
@@ -204,7 +204,14 @@ export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 })
       if (res.ok) {
         if (data && data.job_id) {
           trackJob(data.job_id, `Deploying ${appName}`);
-          if (appId === 'mailserver' && isAdmin()) void offerDnsWhenDone(data.job_id, mailDomain.trim());
+          const dnsDomain = isMailInstall
+            ? mailDomain.trim()
+            : accessMode === 'subdomain'
+              ? customDomain.trim()
+              : '';
+          if (dnsDomain && isAdmin()) {
+            void offerDnsWhenDone(data.job_id, appId, dnsDomain);
+          }
         }
         addToast(typeof data === 'string' ? data : `${appName} deployment started`, 'success');
 
@@ -806,8 +813,8 @@ export const AppStore: React.FC<{ jobPollMs?: number }> = ({ jobPollMs = 2000 })
         </dialog>
       )}
 
-      {offerDomain && (
-        <DnsSetupOffer appId="mailserver" domain={offerDomain} onClose={() => setOfferDomain(null)} />
+      {offerDns && (
+        <DnsSetupOffer appId={offerDns.appId} domain={offerDns.domain} onClose={() => setOfferDns(null)} />
       )}
 
       {/* Credentials Modal */}

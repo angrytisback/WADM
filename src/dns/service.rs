@@ -59,6 +59,8 @@ pub struct PlanRequest {
     pub kind: PlanKind,
     pub domain: String,
     #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
     pub host: Option<String>,
     #[serde(default)]
     pub ip: Option<Ipv4Addr>,
@@ -171,6 +173,14 @@ impl DnsService {
         let (provider, zone) = self.zone_for(&name).await?;
         let zone = &zone;
 
+        let mut resolved_kind = req.kind;
+        let resolved_app_id = req
+            .app_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
         let desired = match req.kind {
             PlanKind::Panel => {
                 let (v4, v6) = if req.ip.is_some() || req.ip6.is_some() {
@@ -181,33 +191,29 @@ impl DnsService {
                 };
                 wizards::panel_records(&name, v4, v6)?
             }
-            PlanKind::Mail => {
-                let container =
-                    wizards::inspect_mail_container(self.runtime.as_ref(), MAIL_CONTAINER).await;
-                if !container.running {
-                    return Err(DnsError::NotReady {
-                        message: "The mail server is not running".into(),
-                        fix: "Start the Mailserver app, wait a minute, then try again.".into(),
-                    });
-                }
-                if !container.has_config_volume {
-                    return Err(DnsError::NotReady {
-                        message: "The installed mail stack cannot keep its DKIM keys".into(),
-                        fix: "update_mailserver_stack".into(),
-                    });
-                }
-                let (v4, v6) = if req.ip.is_some() || req.ip6.is_some() {
-                    (req.ip, req.ip6)
+            PlanKind::Mail => self.mail_desired_records(&name, req.ip, req.ip6).await?,
+            PlanKind::App => {
+                let app_id = resolved_app_id.as_deref().ok_or_else(|| {
+                    DnsError::Invalid("app_id is required for app DNS plans".into())
+                })?;
+                if app_id == "mailserver" {
+                    resolved_kind = PlanKind::Mail;
+                    self.mail_desired_records(&name, req.ip, req.ip6).await?
                 } else {
-                    let detected = wizards::detect_public_ips();
-                    (detected.v4, detected.v6)
-                };
-                // Before generating a key (which restarts the container): fail early.
-                wizards::ensure_public_ip(v4, v6)?;
-                let dkim =
-                    wizards::read_or_create_dkim(self.runtime.as_ref(), MAIL_CONTAINER, &name)
-                        .await?;
-                wizards::mail_records(&name, v4, v6, &dkim)?
+                    let template = crate::apps::manifest::get_app_templates()
+                        .into_iter()
+                        .find(|t| t.id == app_id)
+                        .ok_or_else(|| {
+                            DnsError::Invalid(format!("unknown app template '{app_id}'"))
+                        })?;
+                    let (v4, v6) = if req.ip.is_some() || req.ip6.is_some() {
+                        (req.ip, req.ip6)
+                    } else {
+                        let detected = wizards::detect_public_ips();
+                        (detected.v4, detected.v6)
+                    };
+                    wizards::app_records(&name, v4, v6, &template)?
+                }
             }
         };
 
@@ -219,7 +225,8 @@ impl DnsService {
             owner: user.to_string(),
             zone_id: zone.id.clone(),
             zone_name: zone.name.clone(),
-            kind: req.kind,
+            kind: resolved_kind,
+            app_id: resolved_app_id,
             items: items
                 .into_iter()
                 .map(|item| StoredItem {
@@ -236,6 +243,39 @@ impl DnsService {
             .save_plan(&plan)
             .map_err(|_| DnsError::Upstream("could not store the plan".into()))?;
         Ok(plan)
+    }
+
+    async fn mail_desired_records(
+        &self,
+        domain: &str,
+        ip: Option<Ipv4Addr>,
+        ip6: Option<Ipv6Addr>,
+    ) -> Result<Vec<DesiredRecord>, DnsError> {
+        let container =
+            wizards::inspect_mail_container(self.runtime.as_ref(), MAIL_CONTAINER).await;
+        if !container.running {
+            return Err(DnsError::NotReady {
+                message: "The mail server is not running".into(),
+                fix: "Start the Mailserver app, wait a minute, then try again.".into(),
+            });
+        }
+        if !container.has_config_volume {
+            return Err(DnsError::NotReady {
+                message: "The installed mail stack cannot keep its DKIM keys".into(),
+                fix: "update_mailserver_stack".into(),
+            });
+        }
+        let (v4, v6) = if ip.is_some() || ip6.is_some() {
+            (ip, ip6)
+        } else {
+            let detected = wizards::detect_public_ips();
+            (detected.v4, detected.v6)
+        };
+        // Before generating a key (which restarts the container): fail early.
+        wizards::ensure_public_ip(v4, v6)?;
+        let dkim =
+            wizards::read_or_create_dkim(self.runtime.as_ref(), MAIL_CONTAINER, domain).await?;
+        wizards::mail_records(domain, v4, v6, &dkim)
     }
 
     /// The plan, only for its owner (anyone else gets `NotFound`).

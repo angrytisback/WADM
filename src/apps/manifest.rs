@@ -13,6 +13,25 @@ pub struct AppPortConfig {
     pub exposed_network_ports: Vec<DirectPortRequirement>, // Network ports requiring direct external exposure (VPN, DNS, etc.)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DnsRecordRequirement {
+    /// DNS record type (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`).
+    pub rtype: String,
+    /// Record name template (supports `{{DOMAIN}}`, `{{HOST}}`; defaults to `{{DOMAIN}}`).
+    #[serde(default = "default_dns_name")]
+    pub name: String,
+    /// Record content template (supports `{{DOMAIN}}`, `{{HOST}}`, `{{PUBLIC_IP}}`, `{{PUBLIC_IP6}}`).
+    pub content: String,
+    #[serde(default)]
+    pub priority: Option<u16>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+fn default_dns_name() -> String {
+    "{{DOMAIN}}".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppTemplate {
     pub id: String,
@@ -22,6 +41,8 @@ pub struct AppTemplate {
     pub ports: AppPortConfig,
     pub compose_template: String,
     pub default_access_mode: String, // "path" | "subdomain" | "none"
+    #[serde(default)]
+    pub dns_records: Vec<DnsRecordRequirement>,
 }
 
 pub fn get_app_templates() -> Vec<AppTemplate> {
@@ -36,6 +57,7 @@ pub fn get_app_templates() -> Vec<AppTemplate> {
                 exposed_network_ports: vec![],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3'
 services:
   app:
@@ -71,6 +93,7 @@ volumes:
                 ],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3'
 services:
   pihole:
@@ -107,6 +130,7 @@ volumes:
                 }],
             },
             default_access_mode: "none".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3.8'
 services:
   wireguard:
@@ -142,6 +166,7 @@ volumes:
                 exposed_network_ports: vec![],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3'
 services:
   vaultwarden:
@@ -167,6 +192,7 @@ volumes:
                 exposed_network_ports: vec![],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3'
 services:
   jellyfin:
@@ -194,6 +220,7 @@ volumes:
                 exposed_network_ports: vec![],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3'
 services:
   wordpress:
@@ -234,6 +261,7 @@ volumes:
                 exposed_network_ports: vec![],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![],
             compose_template: r#"version: '3.8'
 services:
   portainer:
@@ -291,6 +319,71 @@ volumes:
                 ],
             },
             default_access_mode: "path".to_string(),
+            dns_records: vec![
+                DnsRecordRequirement {
+                    rtype: "A".to_string(),
+                    name: "mail.{{DOMAIN}}".to_string(),
+                    content: "{{PUBLIC_IP}}".to_string(),
+                    priority: None,
+                    reason: Some("Mail server IPv4 host".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "AAAA".to_string(),
+                    name: "mail.{{DOMAIN}}".to_string(),
+                    content: "{{PUBLIC_IP6}}".to_string(),
+                    priority: None,
+                    reason: Some("Mail server IPv6 host".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "MX".to_string(),
+                    name: "{{DOMAIN}}".to_string(),
+                    content: "mail.{{DOMAIN}}".to_string(),
+                    priority: Some(10),
+                    reason: Some("Inbound mail exchange".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "TXT".to_string(),
+                    name: "{{DOMAIN}}".to_string(),
+                    content: "v=spf1 mx -all".to_string(),
+                    priority: None,
+                    reason: Some("SPF sender policy".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "TXT".to_string(),
+                    name: "_dmarc.{{DOMAIN}}".to_string(),
+                    content: "v=DMARC1; p=none; rua=mailto:postmaster@{{DOMAIN}}".to_string(),
+                    priority: None,
+                    reason: Some("DMARC policy".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "CNAME".to_string(),
+                    name: "autoconfig.{{DOMAIN}}".to_string(),
+                    content: "mail.{{DOMAIN}}".to_string(),
+                    priority: None,
+                    reason: Some("Thunderbird autoconfig".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "CNAME".to_string(),
+                    name: "autodiscover.{{DOMAIN}}".to_string(),
+                    content: "mail.{{DOMAIN}}".to_string(),
+                    priority: None,
+                    reason: Some("Outlook/ActiveSync autodiscover".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "SRV".to_string(),
+                    name: "_submission._tcp.{{DOMAIN}}".to_string(),
+                    content: "587 mail.{{DOMAIN}}".to_string(),
+                    priority: Some(0),
+                    reason: Some("SMTP submission discovery".to_string()),
+                },
+                DnsRecordRequirement {
+                    rtype: "SRV".to_string(),
+                    name: "_imaps._tcp.{{DOMAIN}}".to_string(),
+                    content: "993 mail.{{DOMAIN}}".to_string(),
+                    priority: Some(0),
+                    reason: Some("IMAPS discovery".to_string()),
+                },
+            ],
             compose_template: r#"version: '3.8'
 services:
   mailserver:

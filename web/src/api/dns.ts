@@ -73,7 +73,7 @@ export function getRecords(zoneId: string): Promise<DnsRecordView[]> {
     return request<DnsRecordView[]>(`/api/dns/zones/${encodeURIComponent(zoneId)}/records`);
 }
 
-export type PlanKind = 'panel' | 'mail';
+export type PlanKind = 'panel' | 'mail' | 'app';
 export type PlanStatus = 'pending' | 'applying' | 'applied' | 'incomplete' | 'reverted';
 
 export interface PlanItemView {
@@ -95,6 +95,7 @@ export interface StoredPlan {
     zone_id: string;
     zone_name: string;
     kind: PlanKind;
+    app_id?: string;
     items: PlanItemView[];
     status: PlanStatus;
     expires_at: number;
@@ -103,6 +104,7 @@ export interface StoredPlan {
 export interface PlanRequest {
     kind: PlanKind;
     domain: string;
+    app_id?: string;
     host?: string;
     ip?: string;
     ip6?: string;

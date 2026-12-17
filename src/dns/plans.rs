@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum PlanKind {
     Panel,
     Mail,
+    App,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +57,8 @@ pub struct StoredPlan {
     pub zone_id: String,
     pub zone_name: String,
     pub kind: PlanKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
     pub items: Vec<StoredItem>,
     pub status: PlanStatus,
     /// Unix seconds; a never-started plan cannot be applied after this.

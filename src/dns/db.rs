@@ -250,6 +250,7 @@ mod tests {
             zone_id: "zone1".into(),
             zone_name: "example.com".into(),
             kind: PlanKind::Panel,
+            app_id: None,
             items: vec![StoredItem {
                 item: PlanItem {
                     index: 0,
