@@ -320,3 +320,46 @@ export interface ProxyRoute {
 }
 
 
+
+export type SiteRuntimeKind = 'static' | 'php_nginx';
+export type SiteStatusValue = 'creating' | 'running' | 'stopped' | 'updating' | 'error';
+
+export interface Site {
+    id: string;
+    domain: string;
+    runtime_kind: SiteRuntimeKind;
+    nginx_version: string;
+    php_version: string | null;
+    local_port: number;
+    memory_limit_mb: number;
+    cpus: number;
+    ssl_enabled: boolean;
+    status: SiteStatusValue;
+    last_error: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface SiteRuntimeCatalog {
+    nginx: string[];
+    php: string[];
+    default_nginx: string;
+    default_php: string;
+    docker_available: boolean;
+}
+
+export interface SiteCreateRequest {
+    domain: string;
+    runtime_kind: SiteRuntimeKind;
+    nginx_version?: string;
+    php_version?: string;
+    memory_limit_mb?: number;
+    cpus?: number;
+}
+
+export interface SiteRuntimeUpdate {
+    nginx_version?: string;
+    php_version?: string;
+    memory_limit_mb?: number;
+    cpus?: number;
+}

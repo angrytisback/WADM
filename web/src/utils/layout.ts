@@ -48,7 +48,7 @@ export const DEFAULT_NAV_GROUPS: readonly NavGroupDefault[] = [
   {
     id: 'resources',
     label: 'RESOURCES',
-    items: ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'appstore', 'files'],
+    items: ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'sites', 'appstore', 'files'],
   },
   { id: 'tools', label: 'TOOLS', items: ['terminal', 'logs', 'audit', 'users', 'dns', 'ssl', 'settings'] },
   { id: 'korgan', label: 'KORGAN IAM', items: ['iam-overview', 'korgan-users'] },

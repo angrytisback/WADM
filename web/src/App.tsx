@@ -42,6 +42,7 @@ const AuditLogs = lazy(() => import('./components/AuditLogs'));
 const UserManagement = lazy(() => import('./components/UserManagement'));
 const SSLManagement = lazy(() => import('./components/SSLManagement'));
 const DnsManagement = lazy(() => import('./components/DnsManagement'));
+const Sites = lazy(() => import('./components/Sites').then(m => ({ default: m.Sites })));
 const AppStore = lazy(() => import('./components/AppStore').then(m => ({ default: m.AppStore })));
 const FileExplorer = lazy(() => import('./components/FileExplorer').then(m => ({ default: m.FileExplorer })));
 const GpuMonitor = lazy(() => import('./components/GpuMonitor'));
@@ -58,7 +59,7 @@ import {
   FaTachometerAlt, FaChartPie, FaInfoCircle, FaBoxOpen,
   FaCogs, FaShieldAlt, FaDocker, FaDatabase, FaTerminal,
   FaCog, FaSignOutAlt, FaBars, FaTimes, FaExclamationTriangle,
-  FaListUl, FaLayerGroup, FaStore, FaFolderOpen, FaPuzzlePiece, FaPlug,
+  FaListUl, FaLayerGroup, FaStore, FaGlobe, FaFolderOpen, FaPuzzlePiece, FaPlug,
   FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip,
   FaUserShield, FaCloud, FaPen, FaCheck, FaUndo
 } from 'react-icons/fa';
@@ -257,6 +258,7 @@ function MainContent() {
               case 'ssl': return isAdmin() ? <SSLManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'settings': return <Settings />;
               case 'appstore': return <AppStore />;
+              case 'sites': return <Sites />;
               case 'files': return (canOperate() || isAdmin()) ? <FileExplorer /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               default: return <Dashboard stats={stats} onNavigate={selectTab} />;
             }
@@ -462,6 +464,7 @@ function MainContent() {
     { id: 'firewall', label: 'Firewall', icon: FaShieldAlt, privileged: true },
     { id: 'docker', label: 'Docker', icon: FaDocker, privileged: true },
     { id: 'database', label: 'Database', icon: FaDatabase, privileged: true, operatorOnly: true },
+    { id: 'sites', label: 'Sites / Web', icon: FaGlobe },
     { id: 'appstore', label: 'App Store', icon: FaStore },
     { id: 'files', label: 'File Explorer', icon: FaFolderOpen, operatorOnly: true },
     { id: 'terminal', label: 'Terminal', icon: FaTerminal, adminOnly: true },

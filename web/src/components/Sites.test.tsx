@@ -1,0 +1,175 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Sites } from './Sites';
+
+const trackJob = vi.fn();
+const confirm = vi.fn();
+let operator = true;
+
+vi.mock('../context/ToastContext', () => ({ useToast: () => ({ addToast: vi.fn() }) }));
+vi.mock('../context/JobContext', () => ({ useJobs: () => ({ trackJob }) }));
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({ canOperate: () => operator, isAdmin: () => false }),
+}));
+vi.mock('../context/ModalContext', () => ({ useModal: () => ({ confirm }) }));
+
+const catalog = {
+  nginx: ['1.24', '1.26', '1.27'],
+  php: ['8.1', '8.2', '8.3', '8.4'],
+  default_nginx: '1.26',
+  default_php: '8.3',
+  docker_available: true,
+};
+
+const site = {
+  id: 'aaaaaaaaaaaa',
+  domain: 'blog.example.com',
+  runtime_kind: 'php_nginx',
+  nginx_version: '1.26',
+  php_version: '8.3',
+  local_port: 20001,
+  memory_limit_mb: 256,
+  cpus: 0.5,
+  ssl_enabled: false,
+  status: 'running',
+  last_error: null,
+  created_at: '',
+  updated_at: '',
+};
+
+let calls: Array<{ url: string; method: string; body: unknown }>;
+let sitesList: unknown[];
+
+beforeEach(() => {
+  operator = true;
+  sitesList = [site];
+  calls = [];
+  trackJob.mockReset();
+  confirm.mockReset();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      const json = (b: unknown, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => b });
+      if (url === '/api/sites/runtimes') return json(catalog);
+      if (url === '/api/sites' && method === 'GET') return json(sitesList);
+      if (url === '/api/sites' && method === 'POST') return json({ job_id: 'job-1', site }, true);
+      if (method === 'PATCH' || method === 'POST' || method === 'DELETE') return json({ job_id: 'job-2', site });
+      return json({}, false);
+    }),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Sites', () => {
+  it('renders sites with status and runtime badges', async () => {
+    render(<Sites pollMs={10_000} />);
+    const row = await screen.findByTestId('site-row-blog.example.com');
+    expect(within(row).getByText('running')).toBeInTheDocument();
+    expect(within(row).getByText('nginx 1.26')).toBeInTheDocument();
+    expect(within(row).getByText('php 8.3')).toBeInTheDocument();
+    expect(within(row).getByText('127.0.0.1:20001')).toBeInTheDocument();
+  });
+
+  it('hides mutating controls from viewers', async () => {
+    operator = false;
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    expect(screen.queryByRole('button', { name: /new site/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /restart/i })).not.toBeInTheDocument();
+  });
+
+  it('creates a site and tracks the job', async () => {
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    const open = screen.getByRole('button', { name: /new site/i });
+    await waitFor(() => expect(open).toBeEnabled());
+    await userEvent.click(open);
+
+    const submit = screen.getByRole('button', { name: /create site/i });
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Domain'), 'shop.example.org');
+    await userEvent.selectOptions(screen.getByLabelText('PHP version'), '8.4');
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+
+    await waitFor(() => expect(trackJob).toHaveBeenCalledWith('job-1', 'Creating shop.example.org'));
+    const post = calls.find((c) => c.url === '/api/sites' && c.method === 'POST');
+    expect(post?.body).toMatchObject({
+      domain: 'shop.example.org',
+      runtime_kind: 'php_nginx',
+      nginx_version: '1.26',
+      php_version: '8.4',
+      memory_limit_mb: 256,
+      cpus: 0.5,
+    });
+  });
+
+  it('rejects an invalid domain', async () => {
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    const open = screen.getByRole('button', { name: /new site/i });
+    await waitFor(() => expect(open).toBeEnabled());
+    await userEvent.click(open);
+    await userEvent.type(screen.getByLabelText('Domain'), 'not a domain');
+    expect(screen.getByRole('button', { name: /create site/i })).toBeDisabled();
+  });
+
+  it('switches PHP and Nginx versions independently and sends only the changes', async () => {
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /switch runtime of blog/i }));
+
+    const apply = screen.getByRole('button', { name: /apply runtime/i });
+    expect(apply).toBeDisabled();
+    await userEvent.selectOptions(screen.getByLabelText('PHP version'), '8.2');
+    await userEvent.click(apply);
+
+    await waitFor(() => expect(trackJob).toHaveBeenCalledWith('job-2', 'Switching runtime of blog.example.com'));
+    const patch = calls.find((c) => c.method === 'PATCH');
+    expect(patch?.url).toBe('/api/sites/aaaaaaaaaaaa/runtime');
+    expect(patch?.body).toEqual({ php_version: '8.2' });
+
+    // Nginx alone
+    await userEvent.click(screen.getByRole('button', { name: /switch runtime of blog/i }));
+    await userEvent.selectOptions(screen.getByLabelText('Nginx version'), '1.27');
+    await userEvent.click(screen.getByRole('button', { name: /apply runtime/i }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PATCH')[1].body).toEqual({ nginx_version: '1.27' });
+  });
+
+  it('asks for confirmation before deleting and purges files only when approved', async () => {
+    confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /delete blog/i }));
+    await waitFor(() => expect(trackJob).toHaveBeenCalled());
+    expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/sites/aaaaaaaaaaaa?purge=true');
+  });
+
+  it('does nothing when deletion is declined', async () => {
+    confirm.mockResolvedValueOnce(false);
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /delete blog/i }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('disables creation when Docker is unavailable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () => (url === '/api/sites/runtimes' ? { ...catalog, docker_available: false } : []),
+      })),
+    );
+    render(<Sites pollMs={10_000} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/docker is not available/i);
+    expect(screen.getByRole('button', { name: /new site/i })).toBeDisabled();
+  });
+});
