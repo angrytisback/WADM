@@ -23,10 +23,10 @@ const stats = {
   active_containers: 3, upgradable_packages: 7, active_services: 12, failed_services: 0,
 } as unknown as SystemStats;
 
-const all = ['system-load', 'docker-containers', 'package-updates', 'active-services', 'system-health'];
+const all = ['system-load', 'docker-containers', 'package-updates', 'active-services', 'system-health', 'sites-overview'];
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })));
   layoutState.editMode = false;
   layoutState.widgets = all.map((id) => ({ id, hidden: false }));
   layoutState.moveWidget = vi.fn();
@@ -34,16 +34,17 @@ beforeEach(() => {
 });
 
 describe('Dashboard widgets', () => {
-  it('renders every widget in registry order outside Edit Mode, without handles', () => {
+  it('renders every widget in registry order outside Edit Mode, without handles', async () => {
     render(<Dashboard stats={stats} onNavigate={vi.fn()} />);
     for (const title of ['System Load', 'Docker Containers', 'Package Updates', 'Active Services', 'Critical Errors']) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
+    expect(await screen.findByText('Sites Running')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Reorder/ })).not.toBeInTheDocument();
   });
 
   it('honours the saved widget order', () => {
-    layoutState.widgets = ['system-health', 'system-load', 'docker-containers', 'package-updates', 'active-services']
+    layoutState.widgets = ['system-health', 'system-load', 'docker-containers', 'package-updates', 'active-services', 'sites-overview']
       .map((id) => ({ id, hidden: false }));
     const { container } = render(<Dashboard stats={stats} onNavigate={vi.fn()} />);
     const order = [...container.querySelectorAll('[data-sortable-id]')].map((n) => n.getAttribute('data-sortable-id'));
@@ -52,8 +53,9 @@ describe('Dashboard widgets', () => {
   });
 
   it('omits hidden widgets in normal mode', () => {
-    layoutState.widgets = all.map((id) => ({ id, hidden: id === 'package-updates' }));
+    layoutState.widgets = all.map((id) => ({ id, hidden: id === 'package-updates' || id === 'sites-overview' }));
     render(<Dashboard stats={stats} onNavigate={vi.fn()} />);
+    expect(fetch).not.toHaveBeenCalledWith('/api/sites');
     expect(screen.queryByText('Package Updates')).not.toBeInTheDocument();
     expect(screen.getByText('Docker Containers')).toBeInTheDocument();
   });

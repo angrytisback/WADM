@@ -5,6 +5,7 @@ import {
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { FaEye, FaEyeSlash } from 'react-icons/fa';
 import { SortableItem } from './SortableItem';
+import SitesOverviewWidget from './SitesOverviewWidget';
 import { useLayout } from '../context/LayoutContext';
 import { CircularProgress } from './CircularProgress';
 import { SplitCircularProgress } from './SplitCircularProgress';
@@ -31,6 +32,7 @@ const WIDGET_LABELS: Record<string, string> = {
     'package-updates': 'Package Updates',
     'active-services': 'Active Services',
     'system-health': 'System Health',
+    'sites-overview': 'Sites',
 };
 
 const Icons = {
@@ -302,6 +304,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     </div>
                 </div>
         ),
+        'sites-overview': <SitesOverviewWidget onNavigate={onNavigate} />,
         'system-health': (
                 <div
                     className="glass-panel"

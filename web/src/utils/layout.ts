@@ -62,6 +62,7 @@ export const DEFAULT_WIDGET_IDS: readonly string[] = [
   'package-updates',
   'active-services',
   'system-health',
+  'sites-overview',
 ];
 
 export function emptyLayout(): UiLayoutPreferences {
