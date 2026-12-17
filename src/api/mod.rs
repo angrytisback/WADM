@@ -20,6 +20,7 @@ pub mod services;
 pub mod ssl;
 pub mod system;
 pub mod terminal;
+pub mod ui;
 pub mod users;
 
 pub fn config(cfg: &mut web::ServiceConfig) {
@@ -181,6 +182,13 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::resource("/config")
             .route(web::get().to(config::get_config))
             .route(web::post().to(config::update_config)),
+    );
+
+    cfg.service(
+        web::resource("/ui/preferences")
+            .route(web::get().to(ui::get_preferences))
+            .route(web::put().to(ui::put_preferences))
+            .route(web::delete().to(ui::delete_preferences)),
     );
 
     cfg.service(web::resource("/terminal/ws").to(terminal::ws_terminal));

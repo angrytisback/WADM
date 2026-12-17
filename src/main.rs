@@ -152,6 +152,12 @@ async fn main() -> std::io::Result<()> {
     );
     let cluster_db_data = web::Data::new(cluster_db.clone());
 
+    let ui_prefs_db = std::sync::Arc::new(
+        api::ui::UiPreferencesDatabase::new(db_path.clone())
+            .expect("Failed to initialize UI preferences database"),
+    );
+    let ui_prefs_db_data = web::Data::new(ui_prefs_db);
+
     let proxy_db = std::sync::Arc::new(
         proxy::ProxyDatabase::new(db_path).expect("Failed to initialize Proxy database"),
     );
@@ -212,6 +218,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(dns_service_data.clone())
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
+            .app_data(ui_prefs_db_data.clone())
             .app_data(korgan_state_data.clone())
             .app_data(korgan_context_data.clone())
             .app_data(korgan_bridge_data.clone())
