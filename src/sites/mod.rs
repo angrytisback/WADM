@@ -5,7 +5,10 @@
 //! host-native one without touching them.
 
 pub mod catalog;
+pub mod container_driver;
 pub mod db;
+pub mod registry;
+pub mod templates;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

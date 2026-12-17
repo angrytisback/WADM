@@ -20,7 +20,7 @@ pub fn is_port_available(port: u16) -> bool {
 
 /// Serialises "pick a port + register its proxy route" so concurrent installs
 /// cannot be handed the same port.
-static PORT_ALLOC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static PORT_ALLOC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn find_available_localhost_port() -> Result<u16, AppError> {
     find_available_localhost_port_excluding(&HashSet::new())
@@ -28,7 +28,7 @@ pub fn find_available_localhost_port() -> Result<u16, AppError> {
 
 /// Ports already claimed by registered proxy routes (the app may not be running yet,
 /// so a bind test alone would hand the same port out twice).
-fn used_proxy_ports(proxy_db: &ProxyDatabase) -> HashSet<u16> {
+pub(crate) fn used_proxy_ports(proxy_db: &ProxyDatabase) -> HashSet<u16> {
     proxy_db
         .list_routes()
         .unwrap_or_default()

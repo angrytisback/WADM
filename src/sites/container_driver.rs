@@ -1,0 +1,1032 @@
+//! Container backend: one isolated `nginx:<ver>-alpine` (+ `php:<ver>-fpm-alpine`) compose stack
+//! per site under `<data dir>/sites/<id>/`, fronted by the panel's reverse proxy.
+
+use super::registry::site_route_app_id;
+use super::templates::{self, PhpSettings};
+use super::{LogFn, RuntimeKind, Site, SiteError, SiteRuntimeDriver, SiteStatus, SitesDatabase};
+use crate::proxy::{ProxyDatabase, ProxyRoute};
+use async_trait::async_trait;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+const COMPOSE_FILE: &str = "docker-compose.yml";
+const NGINX_CONF: &str = "conf/nginx.conf";
+const PHP_INI: &str = "conf/php.ini";
+const FPM_POOL: &str = "conf/fpm-pool.conf";
+/// Operator-edited state that must survive regenerating the managed files.
+const PHP_SETTINGS_FILE: &str = "conf/wadm-php-settings.json";
+const CUSTOM_NGINX_FILE: &str = "conf/wadm-custom-nginx.conf";
+const MANAGED_FILES: [&str; 4] = [COMPOSE_FILE, NGINX_CONF, PHP_INI, FPM_POOL];
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Executes `docker ...` commands; abstracted so the driver can be tested without Docker.
+#[async_trait]
+pub trait CommandRunner: Send + Sync {
+    /// Runs `docker <args>` in `cwd`, forwarding every output line to `log`.
+    async fn docker(
+        &self,
+        args: &[String],
+        cwd: Option<&Path>,
+        log: LogFn<'_>,
+    ) -> Result<(), String>;
+    /// Whether something accepts TCP connections on `127.0.0.1:<port>`.
+    async fn port_open(&self, port: u16) -> bool;
+}
+
+pub struct DockerRunner;
+
+#[async_trait]
+impl CommandRunner for DockerRunner {
+    async fn docker(
+        &self,
+        args: &[String],
+        cwd: Option<&Path>,
+        log: LogFn<'_>,
+    ) -> Result<(), String> {
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut cmd = tokio::process::Command::from(crate::api::docker::docker_command(&arg_refs));
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to start docker: {e}"))?;
+        let stdout = child.stdout.take().ok_or("docker stdout unavailable")?;
+        let stderr = child.stderr.take().ok_or("docker stderr unavailable")?;
+
+        let run = async {
+            let mut out = BufReader::new(stdout).lines();
+            let mut err = BufReader::new(stderr).lines();
+            let mut last = String::new();
+            let (mut out_open, mut err_open) = (true, true);
+            while out_open || err_open {
+                tokio::select! {
+                    line = out.next_line(), if out_open => match line {
+                        Ok(Some(l)) => log(&l),
+                        _ => out_open = false,
+                    },
+                    line = err.next_line(), if err_open => match line {
+                        Ok(Some(l)) => {
+                            log(&l);
+                            last = l;
+                        }
+                        _ => err_open = false,
+                    },
+                }
+            }
+            let status = child.wait().await.map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(())
+            } else if last.is_empty() {
+                Err(format!("docker exited with {status}"))
+            } else {
+                Err(last)
+            }
+        };
+        tokio::time::timeout(COMMAND_TIMEOUT, run)
+            .await
+            .map_err(|_| "docker command timed out".to_string())?
+    }
+
+    async fn port_open(&self, port: u16) -> bool {
+        matches!(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                tokio::net::TcpStream::connect(("127.0.0.1", port))
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    }
+}
+
+pub struct ContainerSiteDriver {
+    root: PathBuf,
+    db: Arc<SitesDatabase>,
+    proxy: Arc<ProxyDatabase>,
+    runner: Arc<dyn CommandRunner>,
+    health_attempts: u32,
+    health_interval: Duration,
+}
+
+/// Contents of the managed files before a rewrite, so a failed update can be undone exactly.
+struct Snapshot(Vec<(&'static str, Option<Vec<u8>>)>);
+
+fn driver_err(e: impl std::fmt::Display) -> SiteError {
+    SiteError::Driver(e.to_string())
+}
+
+impl ContainerSiteDriver {
+    pub fn new(root: PathBuf, db: Arc<SitesDatabase>, proxy: Arc<ProxyDatabase>) -> Self {
+        Self::with_runner(root, db, proxy, Arc::new(DockerRunner))
+    }
+
+    pub fn with_runner(
+        root: PathBuf,
+        db: Arc<SitesDatabase>,
+        proxy: Arc<ProxyDatabase>,
+        runner: Arc<dyn CommandRunner>,
+    ) -> Self {
+        Self {
+            root,
+            db,
+            proxy,
+            runner,
+            health_attempts: 30,
+            health_interval: Duration::from_secs(1),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_fast_health(mut self) -> Self {
+        self.health_attempts = 2;
+        self.health_interval = Duration::from_millis(1);
+        self
+    }
+
+    /// `<root>/<id>`; the id is validated so it can never escape `root`.
+    pub fn site_dir(&self, site_id: &str) -> Result<PathBuf, SiteError> {
+        if !super::is_valid_site_id(site_id) {
+            return Err(SiteError::Driver("invalid site id".into()));
+        }
+        Ok(self.root.join(site_id))
+    }
+
+    async fn compose(&self, site: &Site, extra: &[&str], log: LogFn<'_>) -> Result<(), SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        let project = templates::compose_project_name(&site.id);
+        let mut args: Vec<String> = ["compose", "-p", project.as_str(), "-f", COMPOSE_FILE]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.extend(extra.iter().map(|s| s.to_string()));
+        self.runner
+            .docker(&args, Some(&dir), log)
+            .await
+            .map_err(SiteError::Driver)
+    }
+
+    async fn read_opt(path: &Path) -> Option<Vec<u8>> {
+        tokio::fs::read(path).await.ok()
+    }
+
+    /// Operator-edited PHP settings and custom Nginx rules, if any were saved.
+    async fn load_custom(&self, dir: &Path) -> (PhpSettings, Option<String>) {
+        let settings = Self::read_opt(&dir.join(PHP_SETTINGS_FILE))
+            .await
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let custom = Self::read_opt(&dir.join(CUSTOM_NGINX_FILE))
+            .await
+            .and_then(|b| String::from_utf8(b).ok());
+        (settings, custom)
+    }
+
+    async fn write_file(path: &Path, content: &str) -> Result<(), SiteError> {
+        tokio::fs::write(path, content)
+            .await
+            .map_err(|e| driver_err(format!("write {}: {e}", path.display())))
+    }
+
+    /// Creates the directory layout and (re)writes every managed file for `site`.
+    async fn write_layout(&self, site: &Site) -> Result<(), SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        for sub in ["public", "conf", "logs"] {
+            tokio::fs::create_dir_all(dir.join(sub))
+                .await
+                .map_err(|e| driver_err(format!("create {sub}: {e}")))?;
+        }
+        let (php_settings, custom) = self.load_custom(&dir).await;
+        Self::write_file(&dir.join(COMPOSE_FILE), &templates::docker_compose(site)).await?;
+        Self::write_file(
+            &dir.join(NGINX_CONF),
+            &templates::nginx_conf(site, custom.as_deref()),
+        )
+        .await?;
+        if site.runtime_kind == RuntimeKind::PhpNginx {
+            Self::write_file(&dir.join(PHP_INI), &templates::php_ini(&php_settings)).await?;
+            Self::write_file(&dir.join(FPM_POOL), &templates::fpm_pool_conf(site)).await?;
+        }
+        Ok(())
+    }
+
+    async fn write_placeholder(&self, site: &Site) -> Result<(), SiteError> {
+        let public = self.site_dir(&site.id)?.join("public");
+        let mut entries = tokio::fs::read_dir(&public).await.map_err(driver_err)?;
+        if entries.next_entry().await.map_err(driver_err)?.is_none() {
+            let (name, body) = templates::placeholder_page(site);
+            Self::write_file(&public.join(name), &body).await?;
+        }
+        Ok(())
+    }
+
+    async fn snapshot(&self, site: &Site) -> Result<Snapshot, SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        let mut files = Vec::new();
+        for rel in MANAGED_FILES {
+            files.push((rel, Self::read_opt(&dir.join(rel)).await));
+        }
+        Ok(Snapshot(files))
+    }
+
+    async fn restore(&self, site: &Site, snapshot: &Snapshot) -> Result<(), SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        for (rel, content) in &snapshot.0 {
+            let path = dir.join(rel);
+            match content {
+                Some(bytes) => tokio::fs::write(&path, bytes).await.map_err(driver_err)?,
+                None => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `nginx -t` (and `php-fpm -t`) inside throw-away containers built from the site's files.
+    async fn validate_config(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        log("Validating Nginx configuration (nginx -t)");
+        self.compose(
+            site,
+            &[
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                "--entrypoint",
+                "nginx",
+                "nginx",
+                "-t",
+            ],
+            log,
+        )
+        .await
+        .map_err(|e| SiteError::Driver(format!("nginx configuration test failed: {e}")))?;
+        if site.runtime_kind == RuntimeKind::PhpNginx {
+            log("Validating PHP-FPM configuration (php-fpm -t)");
+            self.compose(
+                site,
+                &[
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "-T",
+                    "--entrypoint",
+                    "php-fpm",
+                    "php",
+                    "-t",
+                ],
+                log,
+            )
+            .await
+            .map_err(|e| SiteError::Driver(format!("php-fpm configuration test failed: {e}")))?;
+        }
+        Ok(())
+    }
+
+    async fn wait_healthy(&self, port: u16, log: LogFn<'_>) -> bool {
+        for attempt in 1..=self.health_attempts {
+            if self.runner.port_open(port).await {
+                log(&format!("Site answers on 127.0.0.1:{port}"));
+                return true;
+            }
+            if attempt < self.health_attempts {
+                tokio::time::sleep(self.health_interval).await;
+            }
+        }
+        false
+    }
+
+    fn register_route(&self, site: &Site) -> Result<(), SiteError> {
+        let route = ProxyRoute {
+            id: uuid::Uuid::new_v4().to_string(),
+            app_id: site_route_app_id(&site.id),
+            domain: Some(site.domain.clone()),
+            path_prefix: None,
+            target_url: format!("http://127.0.0.1:{}", site.local_port),
+            websocket_support: true,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        self.proxy
+            .create_or_update_route(&route)
+            .map_err(|e| SiteError::Storage(e.to_string()))
+    }
+
+    fn remove_route(&self, site_id: &str) {
+        if let Err(e) = self
+            .proxy
+            .delete_route_by_app_id(&site_route_app_id(site_id))
+        {
+            log::warn!("failed to remove proxy route of site {site_id}: {e}");
+        }
+    }
+
+    fn fail(&self, site_id: &str, err: &SiteError) {
+        if let Err(e) = self
+            .db
+            .set_status(site_id, SiteStatus::Error, Some(&err.to_string()))
+        {
+            log::error!("failed to record error state for site {site_id}: {e}");
+        }
+    }
+
+    async fn bring_up(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        self.compose(site, &["up", "-d", "--remove-orphans"], log)
+            .await?;
+        if !self.wait_healthy(site.local_port, log).await {
+            return Err(SiteError::Driver(format!(
+                "site did not answer on 127.0.0.1:{}",
+                site.local_port
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SiteRuntimeDriver for ContainerSiteDriver {
+    async fn available(&self) -> bool {
+        let noop = |_: &str| {};
+        self.runner
+            .docker(
+                &[
+                    "version".into(),
+                    "--format".into(),
+                    "{{.Server.Version}}".into(),
+                ],
+                None,
+                &noop,
+            )
+            .await
+            .is_ok()
+    }
+
+    async fn create_site(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        let result: Result<(), SiteError> = async {
+            log(&format!("Creating site {} ({})", site.domain, site.id));
+            self.write_layout(site).await?;
+            self.write_placeholder(site).await?;
+            log("Pulling runtime images");
+            self.compose(site, &["pull"], log).await?;
+            self.validate_config(site, log).await?;
+            log("Starting containers");
+            self.bring_up(site, log).await?;
+            self.register_route(site)
+        }
+        .await;
+
+        match result {
+            Ok(()) => {
+                self.db.set_status(&site.id, SiteStatus::Running, None)?;
+                log("Site is running and routed by the panel proxy");
+                Ok(())
+            }
+            Err(e) => {
+                log(&format!("Creation failed: {e}"));
+                let _ = self.compose(site, &["down", "--remove-orphans"], log).await;
+                self.remove_route(&site.id);
+                self.fail(&site.id, &e);
+                Err(e)
+            }
+        }
+    }
+
+    async fn start_site(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        match self
+            .bring_up(site, log)
+            .await
+            .and_then(|()| self.register_route(site))
+        {
+            Ok(()) => Ok(self.db.set_status(&site.id, SiteStatus::Running, None)?),
+            Err(e) => {
+                self.fail(&site.id, &e);
+                Err(e)
+            }
+        }
+    }
+
+    async fn stop_site(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        match self.compose(site, &["stop"], log).await {
+            Ok(()) => Ok(self.db.set_status(&site.id, SiteStatus::Stopped, None)?),
+            Err(e) => {
+                self.fail(&site.id, &e);
+                Err(e)
+            }
+        }
+    }
+
+    async fn restart_site(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        let result = async {
+            self.compose(site, &["restart"], log).await?;
+            if self.wait_healthy(site.local_port, log).await {
+                Ok(())
+            } else {
+                Err(SiteError::Driver(format!(
+                    "site did not answer on 127.0.0.1:{}",
+                    site.local_port
+                )))
+            }
+        }
+        .await;
+        match result {
+            Ok(()) => Ok(self.db.set_status(&site.id, SiteStatus::Running, None)?),
+            Err(e) => {
+                self.fail(&site.id, &e);
+                Err(e)
+            }
+        }
+    }
+
+    async fn switch_runtime(
+        &self,
+        current: &Site,
+        target: &Site,
+        log: LogFn<'_>,
+    ) -> Result<(), SiteError> {
+        if current.id != target.id {
+            return Err(SiteError::Driver(
+                "runtime switch must keep the same site".into(),
+            ));
+        }
+        self.db
+            .set_status(&current.id, SiteStatus::Updating, None)?;
+        let snapshot = self.snapshot(current).await?;
+
+        // Phase 1: prepare and validate while the old stack keeps serving traffic.
+        let prepared: Result<(), SiteError> = async {
+            log("Writing new runtime configuration");
+            self.write_layout(target).await?;
+            log("Pre-pulling target images");
+            self.compose(target, &["pull"], log).await?;
+            self.validate_config(target, log).await
+        }
+        .await;
+        if let Err(e) = prepared {
+            log(&format!(
+                "Validation failed, keeping the current runtime: {e}"
+            ));
+            self.restore(current, &snapshot).await?;
+            self.db.set_status(
+                &current.id,
+                current.status,
+                Some(&format!("runtime update rejected: {e}")),
+            )?;
+            return Err(e);
+        }
+
+        // Phase 2: swap containers and verify; undo everything if the site does not come back.
+        log("Swapping containers");
+        match self.bring_up(target, log).await {
+            Ok(()) => {
+                self.db.update_runtime(target)?;
+                self.db.set_status(&target.id, SiteStatus::Running, None)?;
+                log("Runtime switched");
+                Ok(())
+            }
+            Err(e) => {
+                log(&format!("Health check failed ({e}); rolling back"));
+                self.restore(current, &snapshot).await?;
+                match self.bring_up(current, log).await {
+                    Ok(()) => {
+                        self.db.set_status(
+                            &current.id,
+                            SiteStatus::Running,
+                            Some(&format!("runtime update rolled back: {e}")),
+                        )?;
+                        Err(SiteError::Driver(format!(
+                            "update failed and was rolled back: {e}"
+                        )))
+                    }
+                    Err(rollback_err) => {
+                        let both = SiteError::Driver(format!(
+                            "update failed ({e}) and rollback failed ({rollback_err})"
+                        ));
+                        self.fail(&current.id, &both);
+                        Err(both)
+                    }
+                }
+            }
+        }
+    }
+
+    async fn delete_site(
+        &self,
+        site: &Site,
+        purge_files: bool,
+        log: LogFn<'_>,
+    ) -> Result<(), SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        if tokio::fs::try_exists(dir.join(COMPOSE_FILE))
+            .await
+            .unwrap_or(false)
+        {
+            log("Removing containers");
+            if let Err(e) = self
+                .compose(site, &["down", "-v", "--remove-orphans"], log)
+                .await
+            {
+                self.fail(&site.id, &e);
+                return Err(e);
+            }
+        }
+        self.remove_route(&site.id);
+        if purge_files {
+            log("Deleting site files");
+            match tokio::fs::remove_dir_all(&dir).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(driver_err(format!("remove {}: {e}", dir.display()))),
+            }
+        } else {
+            log("Keeping the document root; removing generated configuration");
+            for sub in ["conf", "logs"] {
+                let _ = tokio::fs::remove_dir_all(dir.join(sub)).await;
+            }
+            let _ = tokio::fs::remove_file(dir.join(COMPOSE_FILE)).await;
+        }
+        self.db.delete(&site.id)?;
+        log("Site deleted");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sites::registry::register_site;
+    use crate::sites::{SiteCreateRequest, SiteRuntimeUpdate};
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    #[derive(Default)]
+    struct MockRunner {
+        calls: Mutex<Vec<String>>,
+        fail_on: Mutex<Vec<String>>,
+        ports: Mutex<VecDeque<bool>>,
+    }
+
+    impl MockRunner {
+        fn fail_when(&self, needle: &str) {
+            self.fail_on.lock().unwrap().push(needle.to_string());
+        }
+        fn script_ports(&self, results: &[bool]) {
+            *self.ports.lock().unwrap() = results.iter().copied().collect();
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn count(&self, needle: &str) -> usize {
+            self.calls().iter().filter(|c| c.contains(needle)).count()
+        }
+    }
+
+    #[async_trait]
+    impl CommandRunner for MockRunner {
+        async fn docker(
+            &self,
+            args: &[String],
+            _cwd: Option<&Path>,
+            log: LogFn<'_>,
+        ) -> Result<(), String> {
+            let line = args.join(" ");
+            log(&format!("$ docker {line}"));
+            self.calls.lock().unwrap().push(line.clone());
+            if self
+                .fail_on
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|n| line.contains(n.as_str()))
+            {
+                return Err(format!("mock failure for: {line}"));
+            }
+            Ok(())
+        }
+        async fn port_open(&self, _port: u16) -> bool {
+            self.ports.lock().unwrap().pop_front().unwrap_or(true)
+        }
+    }
+
+    struct Fixture {
+        _dir: TempDir,
+        root: PathBuf,
+        db: Arc<SitesDatabase>,
+        proxy: Arc<ProxyDatabase>,
+        runner: Arc<MockRunner>,
+        driver: ContainerSiteDriver,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("sites");
+        let db = Arc::new(SitesDatabase::new_in_memory().unwrap());
+        let proxy = Arc::new(ProxyDatabase::new_in_memory().unwrap());
+        let runner = Arc::new(MockRunner::default());
+        let driver = ContainerSiteDriver::with_runner(
+            root.clone(),
+            db.clone(),
+            proxy.clone(),
+            runner.clone(),
+        )
+        .with_fast_health();
+        Fixture {
+            _dir: dir,
+            root,
+            db,
+            proxy,
+            runner,
+            driver,
+        }
+    }
+
+    fn new_site(f: &Fixture, kind: RuntimeKind) -> Site {
+        let req = SiteCreateRequest {
+            domain: "shop.example.com".into(),
+            runtime_kind: kind,
+            nginx_version: Some("1.26".into()),
+            php_version: (kind == RuntimeKind::PhpNginx).then(|| "8.3".to_string()),
+            memory_limit_mb: None,
+            cpus: None,
+        };
+        register_site(&f.db, &f.proxy, &req.validate().unwrap()).unwrap()
+    }
+
+    fn noop(_: &str) {}
+
+    fn read(f: &Fixture, site: &Site, rel: &str) -> String {
+        std::fs::read_to_string(f.root.join(&site.id).join(rel)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_site_lays_out_files_starts_stack_and_routes_the_domain() {
+        let f = fixture();
+        let site = new_site(&f, RuntimeKind::PhpNginx);
+        f.driver.create_site(&site, &noop).await.unwrap();
+
+        let compose = read(&f, &site, "docker-compose.yml");
+        assert!(compose.contains("nginx:1.26-alpine") && compose.contains("php:8.3-fpm-alpine"));
+        assert!(read(&f, &site, "conf/nginx.conf").contains("server_name shop.example.com;"));
+        assert!(read(&f, &site, "conf/fpm-pool.conf").contains("pm = ondemand"));
+        assert!(read(&f, &site, "public/index.php").contains("shop.example.com"));
+
+        let calls = f.runner.calls();
+        let pos = |needle: &str| {
+            calls
+                .iter()
+                .position(|c| c.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} not run: {calls:?}"))
+        };
+        assert!(
+            pos(" pull") < pos("nginx -t")
+                && pos("nginx -t") < pos("php-fpm")
+                && pos("php-fpm") < pos(" up -d")
+        );
+
+        let route = f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            route.target_url,
+            format!("http://127.0.0.1:{}", site.local_port)
+        );
+        let stored = f.db.get(&site.id).unwrap().unwrap();
+        assert_eq!(
+            (stored.status, stored.last_error),
+            (SiteStatus::Running, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn create_site_keeps_existing_document_root_content() {
+        let f = fixture();
+        let site = new_site(&f, RuntimeKind::Static);
+        std::fs::create_dir_all(f.root.join(&site.id).join("public")).unwrap();
+        std::fs::write(f.root.join(&site.id).join("public/index.html"), "mine").unwrap();
+        f.driver.create_site(&site, &noop).await.unwrap();
+        assert_eq!(read(&f, &site, "public/index.html"), "mine");
+        assert!(
+            !f.root.join(&site.id).join("conf/php.ini").exists(),
+            "static sites get no PHP config"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_failure_cleans_up_and_records_the_error() {
+        let f = fixture();
+        let site = new_site(&f, RuntimeKind::PhpNginx);
+        f.runner.fail_when(" pull");
+        let err = f.driver.create_site(&site, &noop).await.unwrap_err();
+        assert!(err.to_string().contains("mock failure"));
+        assert_eq!(f.runner.count(" up -d"), 0);
+        assert!(
+            f.runner.count(" down ") >= 1,
+            "partial stack must be torn down"
+        );
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_none());
+        let stored = f.db.get(&site.id).unwrap().unwrap();
+        assert_eq!(stored.status, SiteStatus::Error);
+        assert!(stored.last_error.unwrap().contains("mock failure"));
+    }
+
+    #[tokio::test]
+    async fn create_fails_when_the_site_never_answers() {
+        let f = fixture();
+        let site = new_site(&f, RuntimeKind::Static);
+        f.runner.script_ports(&[false, false]);
+        let err = f.driver.create_site(&site, &noop).await.unwrap_err();
+        assert!(err.to_string().contains("did not answer"));
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Error
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_nginx_config_blocks_creation_before_any_container_starts() {
+        let f = fixture();
+        let site = new_site(&f, RuntimeKind::Static);
+        f.runner.fail_when("nginx -t");
+        assert!(f.driver.create_site(&site, &noop).await.is_err());
+        assert_eq!(f.runner.count(" up -d"), 0);
+    }
+
+    async fn running_php_site(f: &Fixture) -> Site {
+        let site = new_site(f, RuntimeKind::PhpNginx);
+        f.driver.create_site(&site, &noop).await.unwrap();
+        f.db.get(&site.id).unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn switch_runtime_changes_only_the_requested_version() {
+        let f = fixture();
+        let current = running_php_site(&f).await;
+        let target = SiteRuntimeUpdate {
+            php_version: Some("8.4".into()),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.runner.calls.lock().unwrap().clear();
+        f.driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap();
+
+        let compose = read(&f, &current, "docker-compose.yml");
+        assert!(compose.contains("php:8.4-fpm-alpine") && compose.contains("nginx:1.26-alpine"));
+        let stored = f.db.get(&current.id).unwrap().unwrap();
+        assert_eq!(
+            (stored.php_version.as_deref(), stored.nginx_version.as_str()),
+            (Some("8.4"), "1.26")
+        );
+        assert_eq!(
+            (stored.status, stored.last_error),
+            (SiteStatus::Running, None)
+        );
+        let calls = f.runner.calls();
+        assert!(
+            calls.iter().position(|c| c.contains(" pull"))
+                < calls.iter().position(|c| c.contains(" up -d"))
+        );
+    }
+
+    #[tokio::test]
+    async fn switch_runtime_validation_failure_leaves_old_stack_and_files_untouched() {
+        let f = fixture();
+        let current = running_php_site(&f).await;
+        let before = read(&f, &current, "docker-compose.yml");
+        let target = SiteRuntimeUpdate {
+            nginx_version: Some("1.27".into()),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.runner.calls.lock().unwrap().clear();
+        f.runner.fail_when("nginx -t");
+
+        let err = f
+            .driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("nginx configuration test failed"));
+        assert_eq!(
+            read(&f, &current, "docker-compose.yml"),
+            before,
+            "files restored"
+        );
+        assert_eq!(
+            f.runner.count(" up -d"),
+            0,
+            "running containers never touched"
+        );
+        let stored = f.db.get(&current.id).unwrap().unwrap();
+        assert_eq!(stored.nginx_version, "1.26");
+        assert_eq!(stored.status, SiteStatus::Running);
+        assert!(stored.last_error.unwrap().contains("rejected"));
+    }
+
+    #[tokio::test]
+    async fn switch_runtime_health_failure_rolls_back_to_the_old_runtime() {
+        let f = fixture();
+        let current = running_php_site(&f).await;
+        let before = read(&f, &current, "docker-compose.yml");
+        let target = SiteRuntimeUpdate {
+            php_version: Some("8.1".into()),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.runner.calls.lock().unwrap().clear();
+        // New stack never answers (2 attempts), the restored one does.
+        f.runner.script_ports(&[false, false, true]);
+
+        let err = f
+            .driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("rolled back"));
+        assert_eq!(read(&f, &current, "docker-compose.yml"), before);
+        assert_eq!(
+            f.runner.count(" up -d"),
+            2,
+            "new stack, then the old one again"
+        );
+        let stored = f.db.get(&current.id).unwrap().unwrap();
+        assert_eq!(stored.php_version.as_deref(), Some("8.3"));
+        assert_eq!(stored.status, SiteStatus::Running);
+        assert!(stored.last_error.unwrap().contains("rolled back"));
+    }
+
+    #[tokio::test]
+    async fn failed_rollback_marks_the_site_as_error() {
+        let f = fixture();
+        let current = running_php_site(&f).await;
+        let target = SiteRuntimeUpdate {
+            php_version: Some("8.1".into()),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.runner.script_ports(&[false, false, false, false]);
+        let err = f
+            .driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("rollback failed"));
+        assert_eq!(
+            f.db.get(&current.id).unwrap().unwrap().status,
+            SiteStatus::Error
+        );
+    }
+
+    #[tokio::test]
+    async fn switch_runtime_preserves_operator_settings() {
+        let f = fixture();
+        let current = running_php_site(&f).await;
+        let dir = f.root.join(&current.id);
+        std::fs::write(
+            dir.join("conf/wadm-php-settings.json"),
+            serde_json::to_string(&PhpSettings {
+                memory_limit: "512M".into(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("conf/wadm-custom-nginx.conf"),
+            "location /ping { return 200; }",
+        )
+        .unwrap();
+        let target = SiteRuntimeUpdate {
+            php_version: Some("8.2".into()),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap();
+        assert!(read(&f, &current, "conf/php.ini").contains("memory_limit = 512M"));
+        assert!(read(&f, &current, "conf/nginx.conf").contains("location /ping"));
+    }
+
+    #[tokio::test]
+    async fn start_stop_restart_update_status() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        f.driver.stop_site(&site, &noop).await.unwrap();
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Stopped
+        );
+        f.driver.start_site(&site, &noop).await.unwrap();
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Running
+        );
+        f.driver.restart_site(&site, &noop).await.unwrap();
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Running
+        );
+
+        f.runner.fail_when(" restart");
+        assert!(f.driver.restart_site(&site, &noop).await.is_err());
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Error
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_site_can_keep_or_purge_files() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        std::fs::write(f.root.join(&site.id).join("public/keep.txt"), "x").unwrap();
+        f.driver.delete_site(&site, false, &noop).await.unwrap();
+        assert!(f.root.join(&site.id).join("public/keep.txt").exists());
+        assert!(!f.root.join(&site.id).join("conf").exists());
+        assert!(f.db.get(&site.id).unwrap().is_none());
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_none());
+        assert!(f.runner.count("down -v") >= 1);
+
+        let f2 = fixture();
+        let site2 = running_php_site(&f2).await;
+        f2.driver.delete_site(&site2, true, &noop).await.unwrap();
+        assert!(!f2.root.join(&site2.id).exists());
+        assert!(f2.db.get(&site2.id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_the_record_when_containers_cannot_be_removed() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        f.runner.fail_when("down -v");
+        assert!(f.driver.delete_site(&site, true, &noop).await.is_err());
+        assert!(f.db.get(&site.id).unwrap().is_some());
+        assert!(
+            f.root.join(&site.id).exists(),
+            "files kept so the delete can be retried"
+        );
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn rejects_ids_that_could_escape_the_sites_root() {
+        let f = fixture();
+        let mut site = new_site(&f, RuntimeKind::Static);
+        for bad in ["../etc", "..", "", "/abs", "ABCDEF012345"] {
+            site.id = bad.into();
+            assert!(f.driver.create_site(&site, &noop).await.is_err(), "{bad:?}");
+            assert!(
+                f.driver.delete_site(&site, true, &noop).await.is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            f.runner.calls().len(),
+            0,
+            "no command may run for an invalid id"
+        );
+    }
+
+    #[tokio::test]
+    async fn availability_reflects_the_docker_daemon() {
+        let f = fixture();
+        assert!(f.driver.available().await);
+        f.runner.fail_when("version");
+        assert!(!f.driver.available().await);
+    }
+}
