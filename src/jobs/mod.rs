@@ -111,6 +111,24 @@ pub enum JobTaskPayload {
         op: DnsOp,
         overwrite: Vec<u32>,
     },
+    /// Long-running site lifecycle work executed by a `SiteRuntimeDriver`.
+    SiteOp {
+        driver: Arc<dyn crate::sites::SiteRuntimeDriver>,
+        site: Box<crate::sites::Site>,
+        /// New runtime state for `SiteOp::SwitchRuntime`.
+        target: Option<Box<crate::sites::Site>>,
+        op: SiteOp,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteOp {
+    Create,
+    Start,
+    Stop,
+    Restart,
+    SwitchRuntime,
+    Delete { purge_files: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,6 +530,29 @@ impl JobManager {
                             DnsOp::Revert => dns.run_revert(&plan_id, &log).await,
                         }
                     }
+                    JobTaskPayload::SiteOp {
+                        driver,
+                        site,
+                        target,
+                        op,
+                    } => {
+                        let jid = job_id.clone();
+                        let jdb = db_clone.clone();
+                        let tx = tx_log.clone();
+                        let log = move |line: &str| {
+                            let _ = jdb.append_log(&jid, line);
+                            let _ = tx.send(JobLogEvent {
+                                job_id: jid.clone(),
+                                event_type: "log".to_string(),
+                                line: line.to_string(),
+                                status: "running".to_string(),
+                                progress: 50,
+                                timestamp: Utc::now().to_rfc3339(),
+                            });
+                        };
+                        Self::execute_site_op(driver.as_ref(), &site, target.as_deref(), op, &log)
+                            .await
+                    }
                     JobTaskPayload::PluginUninstall { plugin_id, manager } => {
                         crate::plugins::installer::uninstall_plugin(
                             &job_id, &plugin_id, &db_clone, &tx_log, &manager,
@@ -548,6 +589,32 @@ impl JobManager {
                 }
             }
         });
+    }
+
+    async fn execute_site_op(
+        driver: &dyn crate::sites::SiteRuntimeDriver,
+        site: &crate::sites::Site,
+        target: Option<&crate::sites::Site>,
+        op: SiteOp,
+        log: crate::sites::LogFn<'_>,
+    ) -> Result<String, String> {
+        let result = match op {
+            SiteOp::Create => driver.create_site(site, log).await,
+            SiteOp::Start => driver.start_site(site, log).await,
+            SiteOp::Stop => driver.stop_site(site, log).await,
+            SiteOp::Restart => driver.restart_site(site, log).await,
+            SiteOp::SwitchRuntime => match target {
+                Some(target) => driver.switch_runtime(site, target, log).await,
+                None => Err(crate::sites::SiteError::Driver(
+                    "runtime switch job without a target".into(),
+                )),
+            },
+            SiteOp::Delete { purge_files } => driver.delete_site(site, purge_files, log).await,
+        };
+        match result {
+            Ok(()) => Ok(format!("Site {} updated successfully", site.domain)),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     async fn stream_command_output(

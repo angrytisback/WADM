@@ -5,7 +5,9 @@ use sysinfo::{Networks, System};
 use wadm::api::auth::load_auth_store;
 use wadm::api::monitor::AppState;
 use wadm::middleware::Auth;
-use wadm::{api, audit, auth, cluster, dns, drivers, health_check, jobs, plugins, proxy, ssl};
+use wadm::{
+    api, audit, auth, cluster, dns, drivers, health_check, jobs, plugins, proxy, sites, ssl,
+};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -158,10 +160,33 @@ async fn main() -> std::io::Result<()> {
     );
     let ui_prefs_db_data = web::Data::new(ui_prefs_db);
 
+    let sites_db = std::sync::Arc::new(
+        sites::SitesDatabase::new(db_path.clone()).expect("Failed to initialize Sites database"),
+    );
+
     let proxy_db = std::sync::Arc::new(
         proxy::ProxyDatabase::new(db_path).expect("Failed to initialize Proxy database"),
     );
     let proxy_db_data = web::Data::new(proxy_db.clone());
+
+    let sites_root = wadm::korgan::config::resolve_data_dir().join("sites");
+    if let Err(e) = std::fs::create_dir_all(&sites_root) {
+        log::warn!("Could not create sites directory {:?}: {}", sites_root, e);
+    }
+    let sites_state = api::sites::SitesState::new(
+        sites_db.clone(),
+        proxy_db.clone(),
+        std::sync::Arc::new(sites::container_driver::ContainerSiteDriver::new(
+            sites_root,
+            sites_db,
+            proxy_db.clone(),
+        )),
+    );
+    let recovered = sites_state.recover_interrupted();
+    if recovered > 0 {
+        log::warn!("Marked {recovered} interrupted site operation(s) as failed");
+    }
+    let sites_state_data = web::Data::new(sites_state);
 
     let cluster_manager = cluster::ClusterManager::new(cluster_db.clone());
     let cluster_manager_data = web::Data::new(cluster_manager.clone());
@@ -219,6 +244,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
             .app_data(ui_prefs_db_data.clone())
+            .app_data(sites_state_data.clone())
             .app_data(korgan_state_data.clone())
             .app_data(korgan_context_data.clone())
             .app_data(korgan_bridge_data.clone())
