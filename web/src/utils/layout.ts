@@ -299,3 +299,59 @@ export function toggleHideWidget(
     : [...layout.hidden_widget_ids, id];
   return { ...layout, hidden_widget_ids: hidden };
 }
+
+const PINNED_SORTABLE_PREFIX = `${PINNED_GROUP_ID}:`;
+const GROUP_DROP_PREFIX = 'group:';
+
+/** Sortable id for a nav entry; pinned shortcuts get a prefix so ids stay unique in the DOM. */
+export function navSortableId(id: string, groupId: string): string {
+  return groupId === PINNED_GROUP_ID ? `${PINNED_SORTABLE_PREFIX}${id}` : id;
+}
+
+export function groupDropId(groupId: string): string {
+  return `${GROUP_DROP_PREFIX}${groupId}`;
+}
+
+function parseSortableId(sid: string): { id: string; pinned: boolean } {
+  return sid.startsWith(PINNED_SORTABLE_PREFIX)
+    ? { id: sid.slice(PINNED_SORTABLE_PREFIX.length), pinned: true }
+    : { id: sid, pinned: false };
+}
+
+export interface NavDrop {
+  id: string;
+  toGroupId: string;
+  toIndex: number;
+}
+
+/**
+ * Translates a drag-end event (active/over sortable ids) into a `moveNavItem` call. Indices refer
+ * to the full resolved group (including entries the current user cannot see), so hidden/RBAC
+ * filtered entries never shift the drop position. Pinned shortcuts only reorder inside the
+ * pinned group; dropping one elsewhere is ignored (use the pin toggle to unpin).
+ */
+export function resolveNavDrop(groups: ResolvedNavGroup[], activeSid: string, overSid: string): NavDrop | null {
+  if (activeSid === overSid) return null;
+  const active = parseSortableId(activeSid);
+
+  let toGroupId: string | undefined;
+  let toIndex: number;
+  if (overSid.startsWith(GROUP_DROP_PREFIX)) {
+    toGroupId = overSid.slice(GROUP_DROP_PREFIX.length);
+    const group = groups.find((g) => g.id === toGroupId);
+    if (!group) return null;
+    toIndex = group.items.filter((i) => i.id !== active.id).length;
+  } else {
+    const over = parseSortableId(overSid);
+    toGroupId = over.pinned
+      ? PINNED_GROUP_ID
+      : groups.find((g) => g.id !== PINNED_GROUP_ID && g.items.some((i) => i.id === over.id))?.id;
+    const group = groups.find((g) => g.id === toGroupId);
+    if (!toGroupId || !group) return null;
+    toIndex = group.items.findIndex((i) => i.id === over.id);
+    if (toIndex < 0) return null;
+  }
+
+  if (active.pinned && toGroupId !== PINNED_GROUP_ID) return null;
+  return { id: active.id, toGroupId, toIndex };
+}

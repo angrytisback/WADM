@@ -4,6 +4,9 @@ import {
   DEFAULT_WIDGET_IDS,
   PINNED_GROUP_ID,
   emptyLayout,
+  groupDropId,
+  navSortableId,
+  resolveNavDrop,
   moveNavItem,
   moveWidget,
   resolveNavGroups,
@@ -155,5 +158,47 @@ describe('sanitizeLayout', () => {
       pinned_ids: ['a'],
       sidebar_groups: [{ id: 'g', items: ['x'] }],
     });
+  });
+});
+
+describe('resolveNavDrop', () => {
+  it('maps a drop on another entry to that entry index in its group', () => {
+    const groups = resolveNavGroups(emptyLayout());
+    expect(resolveNavDrop(groups, 'info', 'dashboard')).toEqual({ id: 'info', toGroupId: 'main', toIndex: 0 });
+    expect(resolveNavDrop(groups, 'logs', 'usage')).toEqual({ id: 'logs', toGroupId: 'main', toIndex: 2 });
+  });
+
+  it('appends when dropped on a group container', () => {
+    const groups = resolveNavGroups(emptyLayout());
+    expect(resolveNavDrop(groups, 'logs', groupDropId('korgan'))).toEqual({
+      id: 'logs',
+      toGroupId: 'korgan',
+      toIndex: 2,
+    });
+  });
+
+  it('pins by dropping into the pinned group and reorders pins by their prefixed ids', () => {
+    let l = togglePinNavItem(emptyLayout(), 'docker');
+    l = togglePinNavItem(l, 'logs');
+    const groups = resolveNavGroups(l);
+    const dockerPin = navSortableId('docker', PINNED_GROUP_ID);
+    const logsPin = navSortableId('logs', PINNED_GROUP_ID);
+    expect(resolveNavDrop(groups, logsPin, dockerPin)).toEqual({ id: 'logs', toGroupId: PINNED_GROUP_ID, toIndex: 0 });
+    expect(resolveNavDrop(groups, 'info', dockerPin)).toEqual({ id: 'info', toGroupId: PINNED_GROUP_ID, toIndex: 0 });
+  });
+
+  it('ignores pinned shortcuts dropped outside the pinned group, self-drops and unknown targets', () => {
+    const groups = resolveNavGroups(togglePinNavItem(emptyLayout(), 'docker'));
+    expect(resolveNavDrop(groups, navSortableId('docker', PINNED_GROUP_ID), 'info')).toBeNull();
+    expect(resolveNavDrop(groups, 'info', 'info')).toBeNull();
+    expect(resolveNavDrop(groups, 'info', 'ghost')).toBeNull();
+    expect(resolveNavDrop(groups, 'info', groupDropId('ghost'))).toBeNull();
+  });
+
+  it('applies end-to-end through moveNavItem', () => {
+    const drop = resolveNavDrop(resolveNavGroups(emptyLayout()), 'info', 'dashboard');
+    expect(drop).not.toBeNull();
+    const next = moveNavItem(emptyLayout(), drop!.id, drop!.toGroupId, drop!.toIndex);
+    expect(ids(group(resolveNavGroups(next), 'main'))[0]).toBe('info');
   });
 });

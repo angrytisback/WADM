@@ -1,4 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
+import {
+    DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent,
+} from '@dnd-kit/core';
+import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { FaEye, FaEyeSlash } from 'react-icons/fa';
+import { SortableItem } from './SortableItem';
+import { useLayout } from '../context/LayoutContext';
 import { CircularProgress } from './CircularProgress';
 import { SplitCircularProgress } from './SplitCircularProgress';
 import type { SystemStats, GpuStats } from '../types';
@@ -18,6 +25,14 @@ const formatUptime = (seconds: number) => {
     return `${days}d ${hours}h ${minutes}m`;
 };
 
+const WIDGET_LABELS: Record<string, string> = {
+    'system-load': 'System Load',
+    'docker-containers': 'Docker Containers',
+    'package-updates': 'Package Updates',
+    'active-services': 'Active Services',
+    'system-health': 'System Health',
+};
+
 const Icons = {
     Chart: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>,
     Activity: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>,
@@ -32,6 +47,11 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
     const { addToast } = useToast();
     const { systemInfo } = useSystem();
     const { trackJob } = useJobs();
+    const { editMode, widgets, moveWidget, toggleHideWidget } = useLayout();
+    const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    );
     const canManage = systemInfo?.is_root || systemInfo?.has_sudo;
     const privilegeHint = !canManage ? "Root or Sudo privileges required" : "";
     const [updatingAll, setUpdatingAll] = useState(false);
@@ -95,14 +115,11 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
     };
 
 
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', height: '100%' }}>
-            <div className="dashboard-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem' }}>
-
-                {/* 1. System Load */}
+    const cards: Record<string, ReactNode> = {
+        'system-load': (
                 <div
                     className="glass-panel"
-                    style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', gridColumn: '1 / -1', overflow: 'hidden' }}
+                    style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', overflow: 'hidden' }}
                 >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -192,8 +209,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         </div>
                     )}
                 </div>
-
-                {/* 2. Docker Containers */}
+        ),
+        'docker-containers': (
                 <div
                     className="glass-panel"
                     onClick={() => canManage ? onNavigate('docker') : addToast(privilegeHint, "warning")}
@@ -211,8 +228,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>Running Active</div>
                     </div>
                 </div>
-
-                {/* 3. Package Updates */}
+        ),
+        'package-updates': (
                 <div
                     className="glass-panel"
                     style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
@@ -265,8 +282,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         </button>
                     )}
                 </div>
-
-                {/* 4. Active Services */}
+        ),
+        'active-services': (
                 <div
                     className="glass-panel"
                     onClick={() => canManage ? onNavigate('services') : addToast(privilegeHint, "warning")}
@@ -284,8 +301,8 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         <div style={{ fontSize: '0.9rem', color: 'var(--success)', marginTop: '0.25rem', fontWeight: 500 }}>System Operational</div>
                     </div>
                 </div>
-
-                {/* 5. System Health */}
+        ),
+        'system-health': (
                 <div
                     className="glass-panel"
                     onClick={() => canManage ? onNavigate('services') : addToast(privilegeHint, "warning")}
@@ -305,8 +322,54 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         </div>
                     </div>
                 </div>
+        ),
+    };
 
-            </div>
+    const shownWidgets = widgets.filter((w) => editMode || !w.hidden);
+
+    const handleDragEnd = (event: DragEndEvent) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+        const toIndex = widgets.findIndex((w) => w.id === over.id);
+        if (toIndex >= 0) moveWidget(String(active.id), toIndex);
+    };
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', height: '100%' }}>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                <SortableContext items={shownWidgets.map((w) => w.id)} strategy={rectSortingStrategy}>
+                    <div className="dashboard-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem' }}>
+                        {shownWidgets.map((w) => (
+                            <SortableItem
+                                key={w.id}
+                                id={w.id}
+                                label={WIDGET_LABELS[w.id] ?? w.id}
+                                editing={editMode}
+                                handle="corner"
+                                style={{
+                                    display: 'grid',
+                                    gridColumn: w.id === 'system-load' ? '1 / -1' : undefined,
+                                    opacity: editMode && w.hidden ? 0.45 : undefined,
+                                }}
+                                actions={
+                                    <button
+                                        type="button"
+                                        aria-label={`${w.hidden ? 'Show' : 'Hide'} ${WIDGET_LABELS[w.id] ?? w.id}`}
+                                        aria-pressed={w.hidden}
+                                        title={w.hidden ? 'Show widget' : 'Hide widget'}
+                                        onClick={() => toggleHideWidget(w.id)}
+                                        style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.25rem' }}
+                                    >
+                                        {w.hidden ? <FaEyeSlash aria-hidden="true" /> : <FaEye aria-hidden="true" />}
+                                    </button>
+                                }
+                            >
+                                {cards[w.id]}
+                            </SortableItem>
+                        ))}
+                    </div>
+                </SortableContext>
+            </DndContext>
 
             <div style={{ marginTop: 'auto', paddingTop: '2rem' }}>
                 <DashboardFooter />
