@@ -1,6 +1,7 @@
 //! Container backend: one isolated `nginx:<ver>-alpine` (+ `php:<ver>-fpm-alpine`) compose stack
 //! per site under `<data dir>/sites/<id>/`, fronted by the panel's reverse proxy.
 
+use super::config::{self, LogKind, SiteConfig};
 use super::registry::site_route_app_id;
 use super::templates::{self, PhpSettings};
 use super::{LogFn, RuntimeKind, Site, SiteError, SiteRuntimeDriver, SiteStatus, SitesDatabase};
@@ -8,9 +9,9 @@ use crate::proxy::{ProxyDatabase, ProxyRoute};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
 
 const COMPOSE_FILE: &str = "docker-compose.yml";
 const NGINX_CONF: &str = "conf/nginx.conf";
@@ -19,7 +20,17 @@ const FPM_POOL: &str = "conf/fpm-pool.conf";
 /// Operator-edited state that must survive regenerating the managed files.
 const PHP_SETTINGS_FILE: &str = "conf/wadm-php-settings.json";
 const CUSTOM_NGINX_FILE: &str = "conf/wadm-custom-nginx.conf";
-const MANAGED_FILES: [&str; 4] = [COMPOSE_FILE, NGINX_CONF, PHP_INI, FPM_POOL];
+/// Everything a failed update must be able to put back, operator edits included.
+const MANAGED_FILES: [&str; 6] = [
+    COMPOSE_FILE,
+    NGINX_CONF,
+    PHP_INI,
+    FPM_POOL,
+    PHP_SETTINGS_FILE,
+    CUSTOM_NGINX_FILE,
+];
+/// Largest tail of a log file that is read into memory.
+const MAX_LOG_READ_BYTES: u64 = 512 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// Executes `docker ...` commands; abstracted so the driver can be tested without Docker.
@@ -291,6 +302,62 @@ impl ContainerSiteDriver {
         Ok(())
     }
 
+    /// Writes the operator settings, regenerates the managed files and tests the result.
+    async fn write_and_test_config(
+        &self,
+        site: &Site,
+        config: &SiteConfig,
+        log: LogFn<'_>,
+    ) -> Result<(), SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        tokio::fs::create_dir_all(dir.join("conf"))
+            .await
+            .map_err(driver_err)?;
+        let settings = serde_json::to_string_pretty(&config.php).map_err(driver_err)?;
+        Self::write_file(&dir.join(PHP_SETTINGS_FILE), &settings).await?;
+        if config.custom_nginx.trim().is_empty() {
+            let _ = tokio::fs::remove_file(dir.join(CUSTOM_NGINX_FILE)).await;
+        } else {
+            Self::write_file(&dir.join(CUSTOM_NGINX_FILE), &config.custom_nginx).await?;
+        }
+        self.write_layout(site).await?;
+
+        let output = Mutex::new(Vec::<String>::new());
+        let collect = |line: &str| {
+            if let Ok(mut out) = output.lock() {
+                out.push(line.to_string());
+            }
+            log(line);
+        };
+        match self.validate_config(site, &collect).await {
+            Ok(()) => Ok(()),
+            Err(SiteError::Driver(msg)) => {
+                let lines = output.into_inner().unwrap_or_default();
+                let start = templates::nginx_conf(site, None).lines().count() + 2;
+                let detail = lines
+                    .iter()
+                    .find(|l| l.contains("[emerg]") || l.contains("ERROR:"))
+                    .cloned()
+                    .unwrap_or(msg);
+                Err(SiteError::InvalidConfig {
+                    message: detail,
+                    line: config::custom_error_line(&lines, start),
+                })
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Makes a running site pick up new files: Nginx reloads, PHP-FPM restarts.
+    async fn reload_running(&self, site: &Site, log: LogFn<'_>) -> Result<(), SiteError> {
+        self.compose(site, &["exec", "-T", "nginx", "nginx", "-s", "reload"], log)
+            .await?;
+        if site.runtime_kind == RuntimeKind::PhpNginx {
+            self.compose(site, &["restart", "php"], log).await?;
+        }
+        Ok(())
+    }
+
     async fn wait_healthy(&self, port: u16, log: LogFn<'_>) -> bool {
         for attempt in 1..=self.health_attempts {
             if self.runner.port_open(port).await {
@@ -516,6 +583,83 @@ impl SiteRuntimeDriver for ContainerSiteDriver {
         }
     }
 
+    async fn read_config(&self, site: &Site) -> Result<SiteConfig, SiteError> {
+        let dir = self.site_dir(&site.id)?;
+        let (php, custom) = self.load_custom(&dir).await;
+        Ok(SiteConfig {
+            php,
+            custom_nginx: custom.unwrap_or_default(),
+        })
+    }
+
+    async fn apply_config(
+        &self,
+        site: &Site,
+        config: &SiteConfig,
+        log: LogFn<'_>,
+    ) -> Result<(), SiteError> {
+        let config = config.clone().normalized();
+        config.validate()?;
+        let snapshot = self.snapshot(site).await?;
+        let running = site.status == SiteStatus::Running;
+
+        let mut result = self.write_and_test_config(site, &config, log).await;
+        if result.is_ok() && running {
+            log("Reloading the running site");
+            result = self.reload_running(site, log).await;
+            if result.is_err() {
+                // Files were valid but the live reload failed: put the old ones back and make
+                // the running containers agree with them again.
+                if self.restore(site, &snapshot).await.is_ok() {
+                    let _ = self.reload_running(site, log).await;
+                }
+                return result;
+            }
+        }
+        if result.is_err() {
+            log("Configuration rejected - restoring the previous files");
+            if let Err(e) = self.restore(site, &snapshot).await {
+                log::error!("failed to restore config of site {}: {e}", site.id);
+                self.fail(&site.id, &e);
+            }
+        }
+        result
+    }
+
+    async fn read_logs(
+        &self,
+        site: &Site,
+        kind: LogKind,
+        max_lines: usize,
+    ) -> Result<String, SiteError> {
+        let path = self.site_dir(&site.id)?.join("logs").join(kind.file_name());
+        // A site's own code must not be able to point a log at some other file on the host.
+        match tokio::fs::symlink_metadata(&path).await {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+                return Err(SiteError::Driver("log file is not a regular file".into()))
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+            Err(e) => return Err(driver_err(e)),
+        }
+        let mut file = tokio::fs::File::open(&path).await.map_err(driver_err)?;
+        let len = file.metadata().await.map_err(driver_err)?.len();
+        let start = len.saturating_sub(MAX_LOG_READ_BYTES);
+        file.seek(std::io::SeekFrom::Start(start))
+            .await
+            .map_err(driver_err)?;
+        let mut buf = Vec::new();
+        file.take(MAX_LOG_READ_BYTES)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(driver_err)?;
+        Ok(config::tail_lines(
+            &buf,
+            max_lines.clamp(1, config::MAX_LOG_LINES),
+            start > 0,
+        ))
+    }
+
     async fn delete_site(
         &self,
         site: &Site,
@@ -570,12 +714,18 @@ mod tests {
     struct MockRunner {
         calls: Mutex<Vec<String>>,
         fail_on: Mutex<Vec<String>>,
+        /// Lines the failing command prints before it exits non-zero.
+        fail_output: Mutex<Vec<String>>,
         ports: Mutex<VecDeque<bool>>,
     }
 
     impl MockRunner {
         fn fail_when(&self, needle: &str) {
             self.fail_on.lock().unwrap().push(needle.to_string());
+        }
+        fn fail_with_output(&self, needle: &str, lines: &[&str]) {
+            self.fail_when(needle);
+            *self.fail_output.lock().unwrap() = lines.iter().map(|l| l.to_string()).collect();
         }
         fn script_ports(&self, results: &[bool]) {
             *self.ports.lock().unwrap() = results.iter().copied().collect();
@@ -606,6 +756,9 @@ mod tests {
                 .iter()
                 .any(|n| line.contains(n.as_str()))
             {
+                for out in self.fail_output.lock().unwrap().iter() {
+                    log(out);
+                }
                 return Err(format!("mock failure for: {line}"));
             }
             Ok(())
@@ -1028,5 +1181,226 @@ mod tests {
         assert!(f.driver.available().await);
         f.runner.fail_when("version");
         assert!(!f.driver.available().await);
+    }
+
+    fn config(memory: &str, custom: &str) -> SiteConfig {
+        SiteConfig {
+            php: PhpSettings {
+                memory_limit: memory.into(),
+                ..Default::default()
+            },
+            custom_nginx: custom.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn read_config_returns_defaults_until_something_is_saved() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        let cfg = f.driver.read_config(&site).await.unwrap();
+        assert_eq!(cfg.php, PhpSettings::default());
+        assert_eq!(cfg.custom_nginx, "");
+    }
+
+    #[tokio::test]
+    async fn apply_config_writes_validates_and_reloads_a_running_site() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        let before = f.runner.calls().len();
+        f.driver
+            .apply_config(
+                &site,
+                &config("512m", "location /ping { return 200; }"),
+                &noop,
+            )
+            .await
+            .unwrap();
+
+        assert!(read(&f, &site, "conf/php.ini").contains("memory_limit = 512M"));
+        assert!(read(&f, &site, "conf/nginx.conf").contains("location /ping"));
+        let cfg = f.driver.read_config(&site).await.unwrap();
+        assert_eq!(cfg.php.memory_limit, "512M");
+        assert_eq!(cfg.custom_nginx, "location /ping { return 200; }");
+
+        let calls: Vec<String> = f.runner.calls().split_off(before);
+        let pos = |needle: &str| calls.iter().position(|c| c.contains(needle));
+        let test = pos("--entrypoint nginx nginx -t").expect("nginx -t must run");
+        let reload = pos("exec -T nginx nginx -s reload").expect("nginx must reload");
+        assert!(test < reload, "validate before reload: {calls:?}");
+        assert!(
+            pos("restart php").is_some(),
+            "php-fpm picks up php.ini: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_config_does_not_touch_containers_of_a_stopped_site() {
+        let f = fixture();
+        let mut site = running_php_site(&f).await;
+        site.status = SiteStatus::Stopped;
+        f.driver
+            .apply_config(&site, &config("128M", ""), &noop)
+            .await
+            .unwrap();
+        assert_eq!(f.runner.count("nginx -s reload"), 0);
+        assert_eq!(f.runner.count("restart php"), 0);
+        assert!(read(&f, &site, "conf/php.ini").contains("memory_limit = 128M"));
+    }
+
+    #[tokio::test]
+    async fn apply_config_restores_files_and_reports_the_line_when_nginx_rejects_it() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        f.driver
+            .apply_config(
+                &site,
+                &config("512M", "location /ok { return 200; }"),
+                &noop,
+            )
+            .await
+            .unwrap();
+        let good_nginx = read(&f, &site, "conf/nginx.conf");
+        let start = templates::nginx_conf(&site, None).lines().count() + 2;
+        let reloads = f.runner.count("nginx -s reload");
+
+        f.runner.fail_with_output(
+            "nginx -t",
+            &[
+                &format!(
+                    "nginx: [emerg] unknown directive \"bogus\" in /etc/nginx/conf.d/default.conf:{}",
+                    start + 1
+                ),
+                "nginx: configuration file /etc/nginx/nginx.conf test failed",
+            ],
+        );
+        let err = f
+            .driver
+            .apply_config(
+                &site,
+                &config("1G", "location /ok {\n  bogus on;\n}"),
+                &noop,
+            )
+            .await
+            .unwrap_err();
+        match err {
+            SiteError::InvalidConfig { message, line } => {
+                assert!(message.contains("unknown directive"), "{message}");
+                assert_eq!(line, Some(2));
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+        assert_eq!(read(&f, &site, "conf/nginx.conf"), good_nginx);
+        assert!(read(&f, &site, "conf/php.ini").contains("memory_limit = 512M"));
+        let saved = f.driver.read_config(&site).await.unwrap();
+        assert_eq!(saved.php.memory_limit, "512M");
+        assert_eq!(
+            f.runner.count("nginx -s reload"),
+            reloads,
+            "no reload for a rejected config"
+        );
+        assert_eq!(
+            f.db.get(&site.id).unwrap().unwrap().status,
+            SiteStatus::Running
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_config_rolls_back_when_the_live_reload_fails() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        f.runner.fail_when("nginx -s reload");
+        let err = f
+            .driver
+            .apply_config(&site, &config("512M", "location /x { return 204; }"), &noop)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SiteError::Driver(_)), "{err:?}");
+        assert!(!read(&f, &site, "conf/nginx.conf").contains("location /x"));
+        assert!(read(&f, &site, "conf/php.ini").contains("memory_limit = 256M"));
+        assert!(
+            f.runner.count("nginx -s reload") >= 2,
+            "old config is reloaded again"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_config_rejects_invalid_input_before_running_anything() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        let before = f.runner.calls().len();
+        let err = f
+            .driver
+            .apply_config(&site, &config("lots", ""), &noop)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SiteError::InvalidConfig { .. }));
+        let err = f
+            .driver
+            .apply_config(&site, &config("256M", "include /etc/passwd;"), &noop)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SiteError::InvalidConfig { line: Some(1), .. }
+        ));
+        assert_eq!(f.runner.calls().len(), before);
+    }
+
+    #[tokio::test]
+    async fn read_logs_returns_the_tail_and_tolerates_missing_files() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        assert_eq!(
+            f.driver
+                .read_logs(&site, LogKind::Access, 10)
+                .await
+                .unwrap(),
+            ""
+        );
+        let logs = f.root.join(&site.id).join("logs");
+        let body: String = (1..=500).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(logs.join("access.log"), body).unwrap();
+        let tail = f.driver.read_logs(&site, LogKind::Access, 3).await.unwrap();
+        assert_eq!(tail, "line 498\nline 499\nline 500");
+        // The request is clamped, never unbounded.
+        let all = f
+            .driver
+            .read_logs(&site, LogKind::Access, usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(all.lines().count(), 500);
+    }
+
+    #[tokio::test]
+    async fn read_logs_only_reads_the_end_of_huge_files() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        let path = f.root.join(&site.id).join("logs/error.log");
+        let big = "x".repeat(1000) + "\n";
+        std::fs::write(&path, big.repeat(2000)).unwrap(); // ~2 MB
+        let out = f
+            .driver
+            .read_logs(&site, LogKind::Error, 5000)
+            .await
+            .unwrap();
+        assert!(out.len() <= 512 * 1024, "{}", out.len());
+        assert!(
+            out.lines().all(|l| l.len() == 1000),
+            "partial first line dropped"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_logs_refuses_symlinked_log_files() {
+        let f = fixture();
+        let site = running_php_site(&f).await;
+        let logs = f.root.join(&site.id).join("logs");
+        std::os::unix::fs::symlink("/etc/passwd", logs.join("php-error.log")).unwrap();
+        assert!(f
+            .driver
+            .read_logs(&site, LogKind::PhpFpm, 10)
+            .await
+            .is_err());
     }
 }

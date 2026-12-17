@@ -197,6 +197,12 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .route(web::delete().to(sites::delete_site)),
     );
     cfg.service(web::resource("/sites/{id}/runtime").route(web::patch().to(sites::update_runtime)));
+    cfg.service(
+        web::resource("/sites/{id}/config")
+            .route(web::get().to(sites::get_config))
+            .route(web::put().to(sites::put_config)),
+    );
+    cfg.service(web::resource("/sites/{id}/logs").route(web::get().to(sites::get_logs)));
     cfg.service(web::resource("/sites/{id}/{action}").route(web::post().to(sites::site_action)));
 
     cfg.service(

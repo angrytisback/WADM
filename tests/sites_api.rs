@@ -22,7 +22,9 @@ use wadm::auth::UserRole;
 use wadm::jobs::{JobDatabase, JobManager};
 use wadm::middleware::Auth;
 use wadm::proxy::ProxyDatabase;
-use wadm::sites::{LogFn, Site, SiteError, SiteRuntimeDriver, SiteStatus, SitesDatabase};
+use wadm::sites::{
+    LogFn, LogKind, Site, SiteConfig, SiteError, SiteRuntimeDriver, SiteStatus, SitesDatabase,
+};
 
 fn mint(username: &str, role: UserRole) -> String {
     let now = Utc::now().timestamp();
@@ -47,6 +49,9 @@ struct MockDriver {
     db: Arc<SitesDatabase>,
     available: AtomicBool,
     ops: Mutex<Vec<String>>,
+    /// Stored configuration and an optional rejection for the next `apply_config`.
+    config: Mutex<Option<SiteConfig>>,
+    reject_config: Mutex<Option<SiteError>>,
 }
 
 impl MockDriver {
@@ -100,6 +105,33 @@ impl SiteRuntimeDriver for MockDriver {
         self.db.set_status(&target.id, SiteStatus::Running, None)?;
         Ok(())
     }
+    async fn read_config(&self, _site: &Site) -> Result<SiteConfig, SiteError> {
+        Ok(self.config.lock().unwrap().clone().unwrap_or(SiteConfig {
+            php: Default::default(),
+            custom_nginx: String::new(),
+        }))
+    }
+    async fn apply_config(
+        &self,
+        site: &Site,
+        config: &SiteConfig,
+        _log: LogFn<'_>,
+    ) -> Result<(), SiteError> {
+        if let Some(e) = self.reject_config.lock().unwrap().take() {
+            return Err(e);
+        }
+        self.record(format!("config:{}:{}", site.id, config.php.memory_limit));
+        *self.config.lock().unwrap() = Some(config.clone());
+        Ok(())
+    }
+    async fn read_logs(
+        &self,
+        site: &Site,
+        kind: LogKind,
+        max_lines: usize,
+    ) -> Result<String, SiteError> {
+        Ok(format!("{}:{:?}:{max_lines}", site.id, kind))
+    }
     async fn delete_site(
         &self,
         site: &Site,
@@ -129,6 +161,8 @@ fn harness() -> Harness {
         db: db.clone(),
         available: AtomicBool::new(true),
         ops: Mutex::new(Vec::new()),
+        config: Mutex::new(None),
+        reject_config: Mutex::new(None),
     });
     let state = web::Data::new(SitesState::new(db.clone(), proxy, driver.clone()));
     let audit = Arc::new(AuditLogger::new(dir.path().join("audit.db")).unwrap());
@@ -240,6 +274,9 @@ async fn unauthenticated_requests_get_401_everywhere() {
         ("DELETE", "/api/sites/abcdef012345"),
         ("PATCH", "/api/sites/abcdef012345/runtime"),
         ("POST", "/api/sites/abcdef012345/start"),
+        ("GET", "/api/sites/abcdef012345/config"),
+        ("PUT", "/api/sites/abcdef012345/config"),
+        ("GET", "/api/sites/abcdef012345/logs"),
     ] {
         let resp = test::call_service(&app, req(m, uri, None, Some(json!({})))).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{m} {uri}");
@@ -657,4 +694,252 @@ async fn interrupted_operations_are_flagged_on_startup() {
     assert_eq!(s.status, SiteStatus::Error);
     assert!(s.last_error.unwrap().contains("restart"));
     assert_eq!(h.state.recover_interrupted(), 0);
+}
+
+async fn site_id(
+    h: &Harness,
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse,
+        Error = actix_web::Error,
+    >,
+) -> String {
+    let out = create(h, app, php_site("conf.example.com")).await;
+    out["site"]["id"].as_str().unwrap().to_string()
+}
+
+fn config_body(memory: &str, custom: &str) -> Value {
+    json!({
+        "php": {
+            "memory_limit": memory,
+            "upload_max_filesize": "64M",
+            "post_max_size": "64M",
+            "max_execution_time": 60,
+            "display_errors": false
+        },
+        "custom_nginx": custom
+    })
+}
+
+#[actix_web::test]
+async fn config_and_logs_are_operator_only_and_denials_are_audited() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    let before = h.driver.ops().len();
+    for (m, uri, body) in [
+        ("GET", format!("/api/sites/{id}/config"), None),
+        (
+            "PUT",
+            format!("/api/sites/{id}/config"),
+            Some(config_body("512M", "")),
+        ),
+        ("GET", format!("/api/sites/{id}/logs?kind=access"), None),
+    ] {
+        let resp = test::call_service(&app, req(m, &uri, Some(UserRole::Viewer), body)).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "viewer {m} {uri}");
+    }
+    assert_eq!(h.driver.ops().len(), before);
+    let logs = h.audit.query_logs(AuditLogQuery::default()).unwrap().logs;
+    for action in ["SITE_CONFIG_READ", "SITE_CONFIG_UPDATE", "SITE_LOGS_READ"] {
+        assert!(
+            logs.iter()
+                .any(|l| l.action == action && l.status == "DENIED"),
+            "{action} denial must be audited"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn operator_reads_and_updates_the_site_config() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    let uri = format!("/api/sites/{id}/config");
+
+    let resp = test::call_service(&app, req("GET", &uri, Some(UserRole::Operator), None)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let got: Value = test::read_body_json(resp).await;
+    assert_eq!(got["php"]["memory_limit"], "256M");
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "PUT",
+            &uri,
+            Some(UserRole::Operator),
+            Some(config_body("512m", "location /a { return 204; }")),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let saved: Value = test::read_body_json(resp).await;
+    assert_eq!(
+        saved["php"]["memory_limit"], "512M",
+        "values are normalized"
+    );
+    assert!(h.driver.ops().contains(&format!("config:{id}:512M")));
+    assert_eq!(
+        h.db.get(&id).unwrap().unwrap().status,
+        SiteStatus::Running,
+        "status is restored after the update"
+    );
+
+    let resp = test::call_service(&app, req("GET", &uri, Some(UserRole::Admin), None)).await;
+    let got: Value = test::read_body_json(resp).await;
+    assert_eq!(got["custom_nginx"], "location /a { return 204; }");
+
+    let logs = h.audit.query_logs(AuditLogQuery::default()).unwrap().logs;
+    assert!(logs
+        .iter()
+        .any(|l| l.action == "SITE_CONFIG_UPDATE" && l.status == "SUCCESS"));
+}
+
+#[actix_web::test]
+async fn invalid_config_is_rejected_without_reaching_the_driver() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    let uri = format!("/api/sites/{id}/config");
+    let before = h.driver.ops().len();
+    for body in [
+        config_body("lots", ""),
+        config_body("256M", "include /etc/shadow;"),
+        config_body("256M", "}\nserver {"),
+        json!({ "php": config_body("256M", "")["php"], "custom_nginx": "", "extra": 1 }),
+    ] {
+        let resp =
+            test::call_service(&app, req("PUT", &uri, Some(UserRole::Operator), Some(body))).await;
+        assert!(
+            resp.status() == StatusCode::BAD_REQUEST,
+            "unexpected {}",
+            resp.status()
+        );
+    }
+    assert_eq!(h.driver.ops().len(), before);
+    assert!(h.db.get(&id).unwrap().unwrap().status == SiteStatus::Running);
+}
+
+#[actix_web::test]
+async fn driver_rejection_returns_line_diagnostics_and_restores_the_status() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    *h.driver.reject_config.lock().unwrap() = Some(SiteError::InvalidConfig {
+        message: "unknown directive \"bogus\"".into(),
+        line: Some(3),
+    });
+    let resp = test::call_service(
+        &app,
+        req(
+            "PUT",
+            &format!("/api/sites/{id}/config"),
+            Some(UserRole::Operator),
+            Some(config_body("256M", "a;\nb;\nbogus on;")),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["line"], 3);
+    assert!(body["detail"].as_str().unwrap().contains("bogus"));
+    assert_eq!(h.db.get(&id).unwrap().unwrap().status, SiteStatus::Running);
+    let logs = h.audit.query_logs(AuditLogQuery::default()).unwrap().logs;
+    assert!(logs
+        .iter()
+        .any(|l| l.action == "SITE_CONFIG_UPDATE" && l.status == "FAILED"));
+}
+
+#[actix_web::test]
+async fn config_update_conflicts_with_a_busy_site_and_needs_docker() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+    let uri = format!("/api/sites/{id}/config");
+    h.db.set_status(&id, SiteStatus::Updating, None).unwrap();
+    let resp = test::call_service(
+        &app,
+        req(
+            "PUT",
+            &uri,
+            Some(UserRole::Operator),
+            Some(config_body("512M", "")),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    h.db.set_status(&id, SiteStatus::Running, None).unwrap();
+    h.driver.available.store(false, Ordering::SeqCst);
+    let resp = test::call_service(
+        &app,
+        req(
+            "PUT",
+            &uri,
+            Some(UserRole::Operator),
+            Some(config_body("512M", "")),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[actix_web::test]
+async fn logs_endpoint_validates_kind_and_site() {
+    let h = harness();
+    let app = app!(h);
+    let id = site_id(&h, &app).await;
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{id}/logs?kind=php-fpm&lines=50"),
+            Some(UserRole::Operator),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["kind"], "php-fpm");
+    assert_eq!(body["content"], format!("{id}:PhpFpm:50"));
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{id}/logs"),
+            Some(UserRole::Operator),
+            None,
+        ),
+    )
+    .await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["kind"], "error", "defaults to the error log");
+
+    for kind in ["../../etc/passwd", "syslog", ""] {
+        let resp = test::call_service(
+            &app,
+            req(
+                "GET",
+                &format!("/api/sites/{id}/logs?kind={kind}"),
+                Some(UserRole::Operator),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "kind {kind:?}");
+    }
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            "/api/sites/abcdef012345/logs",
+            Some(UserRole::Operator),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }

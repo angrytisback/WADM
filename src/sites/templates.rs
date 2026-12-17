@@ -57,7 +57,7 @@ pub fn php_ini(settings: &PhpSettings) -> String {
          display_errors = {}\n\
          expose_php = Off\n\
          log_errors = On\n\
-         error_log = /var/log/php/error.log\n\
+         error_log = /var/log/php/php-error.log\n\
          opcache.enable = 1\n\
          opcache.memory_consumption = 64\n\
          opcache.max_accelerated_files = 10000\n\

@@ -5,6 +5,7 @@
 //! host-native one without touching them.
 
 pub mod catalog;
+pub mod config;
 pub mod container_driver;
 pub mod db;
 pub mod registry;
@@ -14,6 +15,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub use config::{LogKind, SiteConfig};
 pub use db::SitesDatabase;
 
 /// Resource limits and defaults; bounds keep a single site from claiming the whole host.
@@ -144,6 +146,11 @@ pub enum SiteError {
     InvalidDomain(String),
     InvalidRuntime(String),
     InvalidResources(String),
+    /// Rejected PHP settings or Nginx rules; `line` points into the custom Nginx snippet.
+    InvalidConfig {
+        message: String,
+        line: Option<u32>,
+    },
     DuplicateDomain(String),
     NotFound,
     DockerUnavailable,
@@ -157,6 +164,17 @@ impl fmt::Display for SiteError {
             Self::InvalidDomain(m) => write!(f, "Invalid domain: {m}"),
             Self::InvalidRuntime(m) => write!(f, "Invalid runtime: {m}"),
             Self::InvalidResources(m) => write!(f, "Invalid resource limits: {m}"),
+            Self::InvalidConfig {
+                message,
+                line: Some(line),
+            } => write!(
+                f,
+                "Invalid configuration (custom rules, line {line}): {message}"
+            ),
+            Self::InvalidConfig {
+                message,
+                line: None,
+            } => write!(f, "Invalid configuration: {message}"),
             Self::DuplicateDomain(d) => write!(f, "A site or route for '{d}' already exists"),
             Self::NotFound => write!(f, "Site not found"),
             Self::DockerUnavailable => write!(f, "Docker is not available on this host"),
@@ -348,6 +366,22 @@ pub trait SiteRuntimeDriver: Send + Sync {
         target: &Site,
         log: LogFn<'_>,
     ) -> Result<(), SiteError>;
+    /// Current operator-editable configuration (defaults when nothing was saved yet).
+    async fn read_config(&self, site: &Site) -> Result<SiteConfig, SiteError>;
+    /// Validates and applies `config`; on any failure the previous files are restored.
+    async fn apply_config(
+        &self,
+        site: &Site,
+        config: &SiteConfig,
+        log: LogFn<'_>,
+    ) -> Result<(), SiteError>;
+    /// Last `max_lines` lines of one of the site's logs (empty when it does not exist yet).
+    async fn read_logs(
+        &self,
+        site: &Site,
+        kind: LogKind,
+        max_lines: usize,
+    ) -> Result<String, SiteError>;
     /// Removes the stack and the proxy route; document root is kept unless `purge_files`.
     async fn delete_site(
         &self,

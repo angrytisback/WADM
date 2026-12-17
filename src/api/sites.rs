@@ -14,10 +14,11 @@ use crate::auth::AuthenticatedUser;
 use crate::jobs::{JobManager, JobTaskPayload, SiteOp};
 use crate::proxy::ProxyDatabase;
 use crate::sites::catalog::RuntimeCatalog;
+use crate::sites::config::{LogKind, DEFAULT_LOG_LINES};
 use crate::sites::registry::register_site;
 use crate::sites::{
-    is_valid_site_id, Site, SiteCreateRequest, SiteError, SiteRuntimeDriver, SiteRuntimeUpdate,
-    SiteStatus, SitesDatabase,
+    is_valid_site_id, Site, SiteConfig, SiteCreateRequest, SiteError, SiteRuntimeDriver,
+    SiteRuntimeUpdate, SiteStatus, SitesDatabase,
 };
 
 /// Shared handles of the sites subsystem.
@@ -70,6 +71,11 @@ fn error_response(err: &SiteError) -> HttpResponse {
         | SiteError::InvalidResources(_) => {
             HttpResponse::BadRequest().json(json!({ "error": err.to_string() }))
         }
+        SiteError::InvalidConfig { message, line } => HttpResponse::BadRequest().json(json!({
+            "error": err.to_string(),
+            "detail": message,
+            "line": line,
+        })),
         SiteError::DuplicateDomain(_) => {
             HttpResponse::Conflict().json(json!({ "error": err.to_string() }))
         }
@@ -461,4 +467,131 @@ pub async fn delete_site(
         format!("purge_files={}", query.purge),
     )
     .await
+}
+
+pub async fn get_config(
+    user: AuthenticatedUser,
+    audit: web::Data<Arc<AuditLogger>>,
+    state: web::Data<SitesState>,
+    path: web::Path<String>,
+) -> impl Responder {
+    let id = path.into_inner();
+    if let Some(denied) = require_operator(&user, &audit, "SITE_CONFIG_READ", Some(&id)) {
+        return denied;
+    }
+    let site = match load_site(&state, &id) {
+        Ok(s) => s,
+        Err(e) => return error_response(&e),
+    };
+    match state.driver.read_config(&site).await {
+        Ok(config) => HttpResponse::Ok().json(config),
+        Err(e) => error_response(&e),
+    }
+}
+
+pub async fn put_config(
+    user: AuthenticatedUser,
+    audit: web::Data<Arc<AuditLogger>>,
+    state: web::Data<SitesState>,
+    path: web::Path<String>,
+    body: web::Json<SiteConfig>,
+) -> impl Responder {
+    let id = path.into_inner();
+    if let Some(denied) = require_operator(&user, &audit, "SITE_CONFIG_UPDATE", Some(&id)) {
+        return denied;
+    }
+    let site = match load_site(&state, &id) {
+        Ok(s) => s,
+        Err(e) => return error_response(&e),
+    };
+    let config = body.into_inner().normalized();
+    if let Err(e) = config.validate() {
+        audit_failed(
+            &audit,
+            &user,
+            "SITE_CONFIG_UPDATE",
+            &site.domain,
+            &e.to_string(),
+        );
+        return error_response(&e);
+    }
+    if !state.driver.available().await {
+        return error_response(&SiteError::DockerUnavailable);
+    }
+    // Hold the site "busy" while files are rewritten and tested, then put the status back.
+    let before = match begin_operation(&state, &site) {
+        Ok(s) => s,
+        Err(resp) => return *resp,
+    };
+    let log = |_: &str| {};
+    let result = state.driver.apply_config(&before, &config, &log).await;
+    abort_operation(&state, &before);
+    match result {
+        Ok(()) => {
+            audit_ok(
+                &audit,
+                &user,
+                "SITE_CONFIG_UPDATE",
+                &site,
+                &format!(
+                    "memory_limit={} custom_nginx_bytes={}",
+                    config.php.memory_limit,
+                    config.custom_nginx.len()
+                ),
+            );
+            HttpResponse::Ok().json(config)
+        }
+        Err(e) => {
+            audit_failed(
+                &audit,
+                &user,
+                "SITE_CONFIG_UPDATE",
+                &site.domain,
+                &e.to_string(),
+            );
+            error_response(&e)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LogsQuery {
+    /// `access`, `error` or `php-fpm`.
+    #[serde(default = "default_log_kind")]
+    kind: String,
+    #[serde(default = "default_log_lines")]
+    lines: usize,
+}
+
+fn default_log_kind() -> String {
+    "error".into()
+}
+
+fn default_log_lines() -> usize {
+    DEFAULT_LOG_LINES
+}
+
+pub async fn get_logs(
+    user: AuthenticatedUser,
+    audit: web::Data<Arc<AuditLogger>>,
+    state: web::Data<SitesState>,
+    path: web::Path<String>,
+    query: web::Query<LogsQuery>,
+) -> impl Responder {
+    let id = path.into_inner();
+    if let Some(denied) = require_operator(&user, &audit, "SITE_LOGS_READ", Some(&id)) {
+        return denied;
+    }
+    let Some(kind) = LogKind::parse(&query.kind) else {
+        return HttpResponse::BadRequest()
+            .json(json!({ "error": "kind must be one of: access, error, php-fpm" }));
+    };
+    let site = match load_site(&state, &id) {
+        Ok(s) => s,
+        Err(e) => return error_response(&e),
+    };
+    match state.driver.read_logs(&site, kind, query.lines).await {
+        Ok(content) => HttpResponse::Ok().json(json!({ "kind": query.kind, "content": content })),
+        Err(e) => error_response(&e),
+    }
 }
