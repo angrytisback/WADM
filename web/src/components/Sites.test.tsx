@@ -282,4 +282,84 @@ describe('Sites', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/docker is not available/i);
     expect(screen.getByRole('button', { name: /new site/i })).toBeDisabled();
   });
+
+  it('displays aliases and HTTPS/HTTP badge in the sites table', async () => {
+    sitesList = [
+      { ...site, aliases: ['www.blog.example.com', 'm.blog.example.com'], ssl_enabled: true },
+      { ...site, id: 'bbbbbbbbbbbb', domain: 'plain.example.com', ssl_enabled: false },
+    ];
+    render(<Sites pollMs={10_000} />);
+    const httpsRow = await screen.findByTestId('site-row-blog.example.com');
+    expect(within(httpsRow).getByText('www.blog.example.com, m.blog.example.com')).toBeInTheDocument();
+    expect(within(httpsRow).getByText('HTTPS')).toBeInTheDocument();
+
+    const httpRow = await screen.findByTestId('site-row-plain.example.com');
+    expect(within(httpRow).getByText('HTTP')).toBeInTheDocument();
+  });
+
+  it('parses aliases when creating and updating a site', async () => {
+    sitesList = [{ ...site, aliases: ['www.blog.example.com'] }];
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+
+    await userEvent.click(screen.getByRole('button', { name: /new site/i }));
+    await userEvent.type(screen.getByLabelText('Domain'), 'shop.example.org');
+    await userEvent.type(screen.getByLabelText('Aliases'), 'www.shop.example.org, store.example.org');
+    await userEvent.click(screen.getByRole('button', { name: /create site/i }));
+
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/sites' && c.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.url === '/api/sites' && c.method === 'POST');
+    expect(post?.body).toMatchObject({
+      domain: 'shop.example.org',
+      aliases: ['www.shop.example.org', 'store.example.org'],
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: /switch runtime of blog/i }));
+    const aliasesInput = screen.getByLabelText('Aliases');
+    await userEvent.clear(aliasesInput);
+    await userEvent.type(aliasesInput, 'outlet.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /apply runtime/i }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH');
+    expect(patch?.body).toEqual({ aliases: ['outlet.example.com'] });
+  });
+
+  it('opens DNS setup after creating when admin checks the option', async () => {
+    admin = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        const json = (b: unknown, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => b });
+        if (url === '/api/sites/runtimes') return json(catalog);
+        if (url === '/api/sites' && method === 'GET') return json(sitesList);
+        if (url === '/api/sites' && method === 'POST') {
+          return json({ job_id: 'job-9', site: { ...site, id: 'cccccccccccc', domain: body.domain } }, true);
+        }
+        return json({}, false);
+      }),
+    );
+
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /new site/i }));
+    const dnsCheckbox = screen.getByRole('checkbox', { name: /open dns setup after creating/i });
+    expect(dnsCheckbox).not.toBeChecked();
+    await userEvent.click(dnsCheckbox);
+    await userEvent.type(screen.getByLabelText('Domain'), 'fresh.example.org');
+    await userEvent.click(screen.getByRole('button', { name: /create site/i }));
+
+    expect(await screen.findByRole('dialog', { name: 'dns offer' })).toHaveTextContent('dns host fresh.example.org');
+  });
+
+  it('hides the Open DNS setup checkbox from non-admin operators', async () => {
+    admin = false;
+    render(<Sites pollMs={10_000} />);
+    await screen.findByTestId('site-row-blog.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /new site/i }));
+    expect(screen.queryByRole('checkbox', { name: /open dns setup after creating/i })).not.toBeInTheDocument();
+  });
 });

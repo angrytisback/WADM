@@ -5,11 +5,12 @@ import * as dnsApi from '../api/dns';
 import SSLManagement from './SSLManagement';
 
 const openJobModal = vi.fn();
+const trackJob = vi.fn();
 // A stable function: the page refetches whenever addToast changes identity.
 const addToast = vi.fn();
 vi.mock('../context/ToastContext', () => ({ useToast: () => ({ addToast }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ isAdmin: () => true }) }));
-vi.mock('../context/JobContext', () => ({ useJobs: () => ({ openJobModal }) }));
+vi.mock('../context/JobContext', () => ({ useJobs: () => ({ openJobModal, trackJob }) }));
 vi.mock('../api/dns', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/dns')>()),
   getProviders: vi.fn(),
@@ -58,6 +59,7 @@ const submit = () => userEvent.click(screen.getByRole('button', { name: /issue l
 beforeEach(() => {
   vi.resetAllMocks();
   openJobModal.mockReset();
+  trackJob.mockReset();
   api.getProviders.mockResolvedValue([{ provider: 'cloudflare', connected: true }]);
   mockFetch();
 });
@@ -122,5 +124,169 @@ describe('SSLManagement Let’s Encrypt form', () => {
     await userEvent.click(await screen.findByText(/advanced/i));
     expect(await screen.findByLabelText(/wildcard certificate/i)).toBeChecked();
     expect(screen.getByPlaceholderText('panel.example.com')).toHaveValue('example.com');
+  });
+});
+
+describe('SSLManagement Domain Certificates (SNI)', () => {
+  it('lists existing domain certificates', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/ssl/config') {
+          return { ok: true, json: async () => ({ config, cert_exists: false, is_expired: false }) };
+        }
+        if (url === '/api/ssl/certificates') {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                id: 'cert-1',
+                domain: 'app.example.com',
+                mode: 'self_signed',
+                cert_path: '/tmp/fullchain.pem',
+                key_path: '/tmp/privkey.pem',
+                issuer: 'WADM Self-Signed CA',
+                expires_at: 1893456000,
+                challenge: 'http-01',
+                auto_renew: true,
+                created_at: '2026-01-01T00:00:00Z',
+                updated_at: '2026-01-01T00:00:00Z',
+              },
+            ],
+          };
+        }
+        return { ok: false, json: async () => ({}) };
+      }),
+    );
+
+    render(<SSLManagement />);
+    expect(await screen.findByText('Domain Certificates (SNI)')).toBeInTheDocument();
+    expect(await screen.findByText('app.example.com')).toBeInTheDocument();
+    expect(screen.getByText('WADM Self-Signed CA')).toBeInTheDocument();
+    expect(screen.getByText('2030-01-01')).toBeInTheDocument();
+  });
+
+  it('creates a self-signed domain certificate and refreshes the list', async () => {
+    const certs: Array<Record<string, unknown>> = [];
+    const postBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/ssl/config') {
+          return { ok: true, json: async () => ({ config, cert_exists: false, is_expired: false }) };
+        }
+        if (url === '/api/ssl/certificates' && (!init?.method || init.method === 'GET')) {
+          return { ok: true, json: async () => certs };
+        }
+        if (url === '/api/ssl/certificates' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          postBodies.push(body);
+          const created = {
+            id: 'cert-new',
+            domain: body.domain,
+            mode: body.mode,
+            cert_path: '/tmp/c.pem',
+            key_path: '/tmp/k.pem',
+            issuer: 'WADM Self-Signed CA',
+            expires_at: 1893456000,
+            challenge: 'http-01',
+            auto_renew: true,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          };
+          certs.push(created);
+          return { ok: true, json: async () => created };
+        }
+        return { ok: false, json: async () => ({}) };
+      }),
+    );
+
+    render(<SSLManagement />);
+    await userEvent.type(await screen.findByLabelText(/sni domain/i), 'shop.example.com');
+    await userEvent.click(screen.getByRole('button', { name: /add domain certificate/i }));
+
+    await waitFor(() => expect(postBodies).toHaveLength(1));
+    expect(postBodies[0]).toEqual({ domain: 'shop.example.com', mode: 'self_signed' });
+    expect(await screen.findByText('shop.example.com')).toBeInTheDocument();
+  });
+
+  it('deletes a domain certificate and refreshes the list', async () => {
+    let certs = [
+      {
+        id: 'cert-del',
+        domain: 'delete-me.example.com',
+        mode: 'self_signed',
+        cert_path: '/tmp/c.pem',
+        key_path: '/tmp/k.pem',
+        issuer: 'WADM Self-Signed CA',
+        expires_at: 1893456000,
+        challenge: 'http-01',
+        auto_renew: true,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const deletedUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/ssl/config') {
+          return { ok: true, json: async () => ({ config, cert_exists: false, is_expired: false }) };
+        }
+        if (url === '/api/ssl/certificates' && (!init?.method || init.method === 'GET')) {
+          return { ok: true, json: async () => certs };
+        }
+        if (url === '/api/ssl/certificates/cert-del' && init?.method === 'DELETE') {
+          deletedUrls.push(url);
+          certs = [];
+          return { ok: true, json: async () => ({ status: 'deleted' }) };
+        }
+        return { ok: false, json: async () => ({}) };
+      }),
+    );
+
+    render(<SSLManagement />);
+    expect(await screen.findByText('delete-me.example.com')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /delete delete-me\.example\.com/i }));
+
+    await waitFor(() => expect(deletedUrls).toEqual(['/api/ssl/certificates/cert-del']));
+    await waitFor(() => expect(screen.queryByText('delete-me.example.com')).not.toBeInTheDocument());
+  });
+
+  it('requests a per-domain Let’s Encrypt certificate with per_domain: true and tracks the job', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/ssl/config') {
+          return { ok: true, json: async () => ({ config, cert_exists: false, is_expired: false }) };
+        }
+        if (url === '/api/ssl/certificates') {
+          return { ok: true, json: async () => [] };
+        }
+        if (url === '/api/ssl/letsencrypt' && init?.method === 'POST') {
+          letsEncryptBodies.push(JSON.parse(String(init.body)));
+          return { ok: true, json: async () => ({ job_id: 'job-sni-1' }) };
+        }
+        return { ok: false, json: async () => ({}) };
+      }),
+    );
+
+    render(<SSLManagement />);
+    await userEvent.type(await screen.findByLabelText(/sni domain/i), '*.app.example.com');
+    await userEvent.selectOptions(screen.getByLabelText(/certificate mode/i), 'lets_encrypt');
+    await userEvent.type(screen.getByLabelText(/contact email/i), 'ops@example.com');
+    await userEvent.selectOptions(screen.getByLabelText(/challenge type/i), 'dns-01');
+    await userEvent.click(screen.getByRole('button', { name: /add domain certificate/i }));
+
+    await waitFor(() => expect(letsEncryptBodies).toHaveLength(1));
+    expect(letsEncryptBodies[0]).toEqual({
+      domain: '*.app.example.com',
+      email: 'ops@example.com',
+      challenge: 'dns-01',
+      per_domain: true,
+    });
+    expect(trackJob).toHaveBeenCalledWith('job-sni-1', expect.stringContaining('*.app.example.com'));
   });
 });

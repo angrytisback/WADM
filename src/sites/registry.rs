@@ -11,8 +11,47 @@ pub fn site_route_app_id(site_id: &str) -> String {
     format!("site-{site_id}")
 }
 
-/// Rejects a domain that already belongs to a site or to any proxy route, allocates a free
-/// loopback port, and stores the site as `creating`.
+fn check_domain_available(
+    db: &SitesDatabase,
+    proxy: &ProxyDatabase,
+    domain: &str,
+    exclude_site_id: Option<&str>,
+) -> Result<(), SiteError> {
+    if let Some(route) = proxy
+        .get_route_by_domain(domain)
+        .map_err(|e| SiteError::Storage(e.to_string()))?
+    {
+        let owned_by_site = exclude_site_id.is_some_and(|id| {
+            let base = site_route_app_id(id);
+            route.app_id == base || route.app_id.starts_with(&format!("{base}-alias-"))
+        });
+        if !owned_by_site {
+            return Err(SiteError::DuplicateDomain(domain.to_string()));
+        }
+    }
+    if let Some(existing) = db.get_by_domain_or_alias(domain)? {
+        if exclude_site_id != Some(existing.id.as_str()) {
+            return Err(SiteError::DuplicateDomain(domain.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Ensures every alias is unused by any other site or proxy route.
+pub fn ensure_aliases_available(
+    db: &SitesDatabase,
+    proxy: &ProxyDatabase,
+    site_id: &str,
+    aliases: &[String],
+) -> Result<(), SiteError> {
+    for alias in aliases {
+        check_domain_available(db, proxy, alias, Some(site_id))?;
+    }
+    Ok(())
+}
+
+/// Rejects a domain (or any alias) that already belongs to a site or to any proxy route,
+/// allocates a free loopback port, and stores the site as `creating`.
 pub fn register_site(
     db: &SitesDatabase,
     proxy: &ProxyDatabase,
@@ -21,12 +60,9 @@ pub fn register_site(
     // Held until the row is stored (no `.await` inside), like the App Store install path.
     let _guard = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let route_taken = proxy
-        .get_route_by_domain(&request.domain)
-        .map_err(|e| SiteError::Storage(e.to_string()))?
-        .is_some();
-    if route_taken || db.get_by_domain(&request.domain)?.is_some() {
-        return Err(SiteError::DuplicateDomain(request.domain.clone()));
+    check_domain_available(db, proxy, &request.domain, None)?;
+    for alias in &request.aliases {
+        check_domain_available(db, proxy, alias, None)?;
     }
 
     let mut reserved = used_proxy_ports(proxy);
@@ -38,6 +74,7 @@ pub fn register_site(
     let site = Site {
         id: super::new_site_id(),
         domain: request.domain.clone(),
+        aliases: request.aliases.clone(),
         runtime_kind: request.runtime_kind,
         nginx_version: request.nginx_version.clone(),
         php_version: request.php_version.clone(),
@@ -63,6 +100,7 @@ mod tests {
     fn request(domain: &str) -> ValidatedSiteCreate {
         SiteCreateRequest {
             domain: domain.into(),
+            aliases: Vec::new(),
             runtime_kind: RuntimeKind::PhpNginx,
             nginx_version: None,
             php_version: None,
@@ -136,5 +174,68 @@ mod tests {
         let second = register_site(&db, &proxy, &request("b.example.com")).unwrap();
         assert_ne!(second.local_port, first.local_port + 1);
         assert_ne!(second.local_port, first.local_port);
+    }
+
+    #[test]
+    fn alias_collisions_are_rejected_against_sites_and_proxy_routes() {
+        let db = SitesDatabase::new_in_memory().unwrap();
+        let proxy = ProxyDatabase::new_in_memory().unwrap();
+
+        let mut req_a = request("a.example.com");
+        req_a.aliases = vec!["www.a.example.com".into()];
+        let site_a = register_site(&db, &proxy, &req_a).unwrap();
+
+        // New site whose primary domain matches site_a's alias.
+        assert_eq!(
+            register_site(&db, &proxy, &request("www.a.example.com")),
+            Err(SiteError::DuplicateDomain("www.a.example.com".into()))
+        );
+
+        // New site whose alias matches site_a's primary domain or alias.
+        let mut req_b = request("b.example.com");
+        req_b.aliases = vec!["a.example.com".into()];
+        assert_eq!(
+            register_site(&db, &proxy, &req_b),
+            Err(SiteError::DuplicateDomain("a.example.com".into()))
+        );
+        req_b.aliases = vec!["www.a.example.com".into()];
+        assert_eq!(
+            register_site(&db, &proxy, &req_b),
+            Err(SiteError::DuplicateDomain("www.a.example.com".into()))
+        );
+
+        // Updating site_a's own alias keeps it allowed even if proxy route exists for site_a.
+        proxy
+            .create_or_update_route(&ProxyRoute {
+                id: "r1".into(),
+                app_id: format!("{}-alias-0", site_route_app_id(&site_a.id)),
+                domain: Some("www.a.example.com".into()),
+                path_prefix: None,
+                target_url: format!("http://127.0.0.1:{}", site_a.local_port),
+                websocket_support: true,
+                created_at: "t".into(),
+            })
+            .unwrap();
+        assert!(
+            ensure_aliases_available(&db, &proxy, &site_a.id, &["www.a.example.com".into()])
+                .is_ok()
+        );
+
+        // Colliding with an app's proxy route is rejected.
+        proxy
+            .create_or_update_route(&ProxyRoute {
+                id: "r2".into(),
+                app_id: "cloud".into(),
+                domain: Some("cloud.example.com".into()),
+                path_prefix: None,
+                target_url: "http://127.0.0.1:18050".into(),
+                websocket_support: true,
+                created_at: "t".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            ensure_aliases_available(&db, &proxy, &site_a.id, &["cloud.example.com".into()]),
+            Err(SiteError::DuplicateDomain("cloud.example.com".into()))
+        );
     }
 }

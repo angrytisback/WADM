@@ -54,6 +54,9 @@ export default function Docker() {
         setLoading(true);
         try {
             const res = await fetch('/api/docker/status');
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
             const data: DockerStatus = await res.json();
             setStatus(data);
 
@@ -62,10 +65,12 @@ export default function Docker() {
             } else {
                 setLoading(false);
             }
-        } finally {
+        } catch (err) {
+            console.error(err);
+            addToast("Failed to load Docker status", "error");
             setLoading(false);
         }
-    }, [fetchContainers]);
+    }, [addToast, fetchContainers]);
 
     useEffect(() => {
         checkStatus();

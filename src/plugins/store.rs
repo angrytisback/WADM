@@ -8,6 +8,8 @@ use crate::drivers::error::AppError;
 pub const DEFAULT_CATALOG_URL: &str =
     "https://raw.githubusercontent.com/angrytisback/wadm-plugins-index/main/catalog.json";
 pub const CATALOG_CACHE_TTL: Duration = Duration::from_secs(3600); // 1 hour
+pub const EMPTY_FILE_SHA256: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginDownloadAsset {
@@ -165,24 +167,7 @@ impl PluginStore {
                 homepage: Some("https://wadm.io/plugins/wireguard".to_string()),
                 repository: "https://github.com/angrytisback/wadm-wireguard".to_string(),
                 capabilities: vec!["network_admin".to_string(), "system_firewall".to_string()],
-                downloads: {
-                    let mut m = HashMap::new();
-                    m.insert(
-                        "x86_64-unknown-linux-gnu".to_string(),
-                        PluginDownloadAsset {
-                            url: "https://github.com/angrytisback/wadm-plugins/releases/download/v1.2.0/wadm-wireguard-x86_64.tar.gz".to_string(),
-                            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-                        },
-                    );
-                    m.insert(
-                        "aarch64-unknown-linux-gnu".to_string(),
-                        PluginDownloadAsset {
-                            url: "https://github.com/angrytisback/wadm-plugins/releases/download/v1.2.0/wadm-wireguard-aarch64.tar.gz".to_string(),
-                            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-                        },
-                    );
-                    m
-                },
+                downloads: HashMap::new(),
             },
             PluginStoreCatalogItem {
                 id: "wadm-nginx".to_string(),
@@ -196,17 +181,7 @@ impl PluginStore {
                 homepage: Some("https://wadm.io/plugins/nginx".to_string()),
                 repository: "https://github.com/angrytisback/wadm-nginx".to_string(),
                 capabilities: vec!["web_server_manage".to_string(), "file_system".to_string()],
-                downloads: {
-                    let mut m = HashMap::new();
-                    m.insert(
-                        "x86_64-unknown-linux-gnu".to_string(),
-                        PluginDownloadAsset {
-                            url: "https://github.com/angrytisback/wadm-plugins/releases/download/v2.1.0/wadm-nginx-x86_64.tar.gz".to_string(),
-                            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-                        },
-                    );
-                    m
-                },
+                downloads: HashMap::new(),
             },
             PluginStoreCatalogItem {
                 id: "wadm-fail2ban".to_string(),
@@ -220,17 +195,7 @@ impl PluginStore {
                 homepage: None,
                 repository: "https://github.com/angrytisback/wadm-fail2ban".to_string(),
                 capabilities: vec!["security_audit".to_string(), "firewall_rules".to_string()],
-                downloads: {
-                    let mut m = HashMap::new();
-                    m.insert(
-                        "x86_64-unknown-linux-gnu".to_string(),
-                        PluginDownloadAsset {
-                            url: "https://github.com/angrytisback/wadm-plugins/releases/download/v1.0.4/wadm-fail2ban-x86_64.tar.gz".to_string(),
-                            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-                        },
-                    );
-                    m
-                },
+                downloads: HashMap::new(),
             },
             PluginStoreCatalogItem {
                 id: "wadm-postgres-studio".to_string(),
@@ -244,17 +209,7 @@ impl PluginStore {
                 homepage: None,
                 repository: "https://github.com/angrytisback/wadm-postgres-studio".to_string(),
                 capabilities: vec!["database_read".to_string(), "database_write".to_string()],
-                downloads: {
-                    let mut m = HashMap::new();
-                    m.insert(
-                        "x86_64-unknown-linux-gnu".to_string(),
-                        PluginDownloadAsset {
-                            url: "https://github.com/angrytisback/wadm-plugins/releases/download/v1.3.1/wadm-postgres-x86_64.tar.gz".to_string(),
-                            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-                        },
-                    );
-                    m
-                },
+                downloads: HashMap::new(),
             },
         ]
     }
@@ -295,5 +250,26 @@ mod tests {
             .expect("Item get failed");
         assert!(item.is_some());
         assert_eq!(item.unwrap().name, "WireGuard VPN Manager");
+    }
+
+    #[test]
+    fn test_default_curated_catalog_has_no_empty_placeholder_sha256() {
+        let items = PluginStore::default_curated_catalog();
+        assert!(!items.is_empty());
+        for item in items {
+            assert!(
+                item.downloads.is_empty(),
+                "offline fallback item '{}' should have empty downloads map",
+                item.id
+            );
+            for (target, asset) in item.downloads {
+                assert!(
+                    !asset.sha256.eq_ignore_ascii_case(EMPTY_FILE_SHA256),
+                    "item '{}' target '{}' must not use EMPTY_FILE_SHA256",
+                    item.id,
+                    target
+                );
+            }
+        }
     }
 }

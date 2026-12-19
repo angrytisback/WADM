@@ -139,6 +139,7 @@ async fn harness_with(
         db,
         DnsServiceOptions {
             base_url_override: Some(mock.base_url()),
+            hetzner_base_url_override: None,
             retry_delays: Some(vec![]),
             plan_ttl,
             runtime: Some(runtime),

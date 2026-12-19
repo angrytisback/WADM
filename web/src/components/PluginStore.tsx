@@ -319,6 +319,7 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
             const op = actionLoading[plugin.id];
             const isInstalled = plugin.is_installed;
             const hasUpdate = plugin.has_update;
+            const isUnavailable = Object.keys(plugin.downloads || {}).length === 0;
 
             return (
               <div
@@ -521,9 +522,15 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                     ) : (
                       <button
                         className="btn-primary"
-                        disabled={!!op || !isAdmin}
+                        disabled={!!op || !isAdmin || isUnavailable}
                         onClick={() => handleInstall(plugin)}
-                        title={!isAdmin ? 'Admin role required' : `Download and install ${plugin.name}`}
+                        title={
+                          isUnavailable
+                            ? 'No downloadable release binary is published in the current catalog'
+                            : !isAdmin
+                            ? 'Admin role required'
+                            : `Download and install ${plugin.name}`
+                        }
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -533,7 +540,13 @@ export const PluginStore: React.FC<PluginStoreProps> = ({ onPluginInstalled }) =
                         }}
                       >
                         <FaDownload />
-                        <span>{op === 'installing' ? 'Installing...' : 'Install'}</span>
+                        <span>
+                          {op === 'installing'
+                            ? 'Installing...'
+                            : isUnavailable
+                            ? 'Unavailable'
+                            : 'Install'}
+                        </span>
                       </button>
                     )}
                   </div>

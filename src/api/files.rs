@@ -37,6 +37,26 @@ pub struct FileCreateRequest {
     pub is_dir: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrashItemMeta {
+    pub id: String,
+    pub name: String,
+    pub original_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub deleted_at: i64,
+    pub expires_at: i64,
+    pub deleted_by: String,
+}
+
+#[derive(Deserialize)]
+pub struct TrashIdRequest {
+    pub id: String,
+}
+
+const TRASH_DIR_NAME: &str = ".wadm_trash";
+const TRASH_RETENTION_SECS: i64 = 30 * 86400;
+
 fn get_permissions_string(mode: u32) -> String {
     let mut buf = [b'-'; 9];
     let bits = [
@@ -715,6 +735,363 @@ fn guard_recursive_delete(path: &Path, data_dir: &Path) -> Result<(), &'static s
     Ok(())
 }
 
+fn trash_root_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(TRASH_DIR_NAME)
+}
+
+fn compute_entry_size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return meta.len();
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+
+    let mut total: u64 = 0;
+    let mut stack = vec![path.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_DELETE_SCAN_ENTRIES {
+                return total;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(m) = entry.metadata() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
+fn copy_entry_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            let target = fs::read_link(src)?;
+            std::os::unix::fs::symlink(target, dst)?;
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            fs::copy(src, dst)?;
+            return Ok(());
+        }
+    }
+    if meta.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            copy_entry_recursive(&child_src, &child_dst)?;
+        }
+        let _ = fs::set_permissions(dst, meta.permissions());
+        return Ok(());
+    }
+    fs::copy(src, dst)?;
+    let _ = fs::set_permissions(dst, meta.permissions());
+    Ok(())
+}
+
+/// Moves a file, symlink, or directory from `src` to `dst`, falling back to
+/// recursive copy + remove when `rename` crosses filesystem boundaries (`EXDEV`).
+fn move_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            #[cfg(unix)]
+            let is_exdev = e.raw_os_error() == Some(18);
+            #[cfg(not(unix))]
+            let is_exdev = false;
+
+            if !is_exdev {
+                return Err(e);
+            }
+
+            if let Err(copy_err) = copy_entry_recursive(src, dst) {
+                if dst.is_dir() {
+                    let _ = fs::remove_dir_all(dst);
+                } else {
+                    let _ = fs::remove_file(dst);
+                }
+                return Err(copy_err);
+            }
+
+            let meta = fs::symlink_metadata(src)?;
+            if meta.is_dir() {
+                fs::remove_dir_all(src)
+            } else {
+                fs::remove_file(src)
+            }
+        }
+    }
+}
+
+fn purge_expired_trash_in(trash_root: &Path, now: i64) -> std::io::Result<usize> {
+    if !trash_root.exists() {
+        return Ok(0);
+    }
+    let mut purged = 0usize;
+    for entry in fs::read_dir(trash_root)? {
+        let entry = entry?;
+        let entry_path = entry.path();
+        if !entry_path.is_dir() {
+            continue;
+        }
+        let meta_path = entry_path.join("meta.json");
+        let Ok(raw) = fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_str::<TrashItemMeta>(&raw) else {
+            continue;
+        };
+        if meta.expires_at <= now && fs::remove_dir_all(&entry_path).is_ok() {
+            purged += 1;
+        }
+    }
+    Ok(purged)
+}
+
+fn move_to_trash_in(
+    path: &Path,
+    trash_root: &Path,
+    deleted_by: &str,
+    now: i64,
+) -> std::io::Result<TrashItemMeta> {
+    fs::create_dir_all(trash_root)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let entry_dir = trash_root.join(&id);
+    fs::create_dir_all(&entry_dir)?;
+
+    let is_dir = fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false);
+    let size = compute_entry_size(path);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let original_path = path.to_string_lossy().to_string();
+
+    let payload_path = entry_dir.join("payload");
+    if let Err(e) = move_entry(path, &payload_path) {
+        let _ = fs::remove_dir_all(&entry_dir);
+        return Err(e);
+    }
+
+    let meta = TrashItemMeta {
+        id,
+        name,
+        original_path,
+        is_dir,
+        size,
+        deleted_at: now,
+        expires_at: now.saturating_add(TRASH_RETENTION_SECS),
+        deleted_by: deleted_by.to_string(),
+    };
+    let meta_json = serde_json::to_string_pretty(&meta).map_err(std::io::Error::other)?;
+    if let Err(e) = fs::write(entry_dir.join("meta.json"), meta_json) {
+        let _ = move_entry(&payload_path, path);
+        let _ = fs::remove_dir_all(&entry_dir);
+        return Err(e);
+    }
+
+    Ok(meta)
+}
+
+fn list_trash_in(trash_root: &Path, now: i64) -> std::io::Result<Vec<TrashItemMeta>> {
+    let _ = purge_expired_trash_in(trash_root, now);
+    if !trash_root.exists() {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    for entry in fs::read_dir(trash_root)? {
+        let entry = entry?;
+        let entry_path = entry.path();
+        if !entry_path.is_dir() {
+            continue;
+        }
+        let meta_path = entry_path.join("meta.json");
+        let Ok(raw) = fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        if let Ok(meta) = serde_json::from_str::<TrashItemMeta>(&raw) {
+            if meta.expires_at > now {
+                items.push(meta);
+            }
+        }
+    }
+    items.sort_by_key(|a| std::cmp::Reverse(a.deleted_at));
+    Ok(items)
+}
+
+fn parse_trash_uuid(id: &str) -> Result<String, &'static str> {
+    let parsed = uuid::Uuid::parse_str(id.trim()).map_err(|_| "Invalid trash item ID")?;
+    Ok(parsed.to_string())
+}
+
+fn validate_restore_target_before_mkdir(
+    original_path: &str,
+    is_admin: bool,
+    roots: &FileRoots,
+) -> Result<(), &'static str> {
+    if original_path.trim().is_empty() || original_path.contains('\0') {
+        return Err("Invalid original path");
+    }
+    let p = Path::new(original_path);
+    for component in p.components() {
+        if let std::path::Component::ParentDir = component {
+            return Err("Path traversal '..' is forbidden");
+        }
+    }
+
+    // Walk up until we find an existing ancestor so we can canonicalize it and
+    // verify policy + roots before creating any missing parent directories.
+    let mut existing = p;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return Err("Invalid path hierarchy");
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return Err("Invalid path hierarchy");
+        };
+        existing = if parent.as_os_str().is_empty() {
+            Path::new("/")
+        } else {
+            parent
+        };
+    }
+
+    let mut resolved = existing
+        .canonicalize()
+        .map_err(|_| "Failed to resolve restore ancestor")?;
+    for seg in tail.into_iter().rev() {
+        resolved.push(seg);
+    }
+
+    let checked = enforce_path_policy(resolved, true)?;
+    enforce_file_roots(&checked, is_admin, roots)?;
+    Ok(())
+}
+
+#[derive(Debug)]
+enum TrashActionError {
+    BadRequest(String),
+    NotFound(String),
+    Conflict(String),
+    Io(String),
+}
+
+fn restore_trash_in_with_validator<F>(
+    trash_root: &Path,
+    id: &str,
+    now: i64,
+    is_admin: bool,
+    roots: &FileRoots,
+    validate_dest: F,
+) -> Result<TrashItemMeta, TrashActionError>
+where
+    F: Fn(&str) -> Result<PathBuf, &'static str>,
+{
+    let clean_id = parse_trash_uuid(id).map_err(|e| TrashActionError::BadRequest(e.to_string()))?;
+    let _ = purge_expired_trash_in(trash_root, now);
+
+    let entry_dir = trash_root.join(&clean_id);
+    let meta_path = entry_dir.join("meta.json");
+    let payload_path = entry_dir.join("payload");
+    if !meta_path.exists() || !payload_path.exists() {
+        return Err(TrashActionError::NotFound(
+            "Trash item not found".to_string(),
+        ));
+    }
+
+    let raw = fs::read_to_string(&meta_path)
+        .map_err(|e| TrashActionError::Io(format!("Failed to read metadata: {}", e)))?;
+    let meta: TrashItemMeta = serde_json::from_str(&raw)
+        .map_err(|e| TrashActionError::Io(format!("Corrupt trash metadata: {}", e)))?;
+
+    validate_restore_target_before_mkdir(&meta.original_path, is_admin, roots)
+        .map_err(|e| TrashActionError::BadRequest(e.to_string()))?;
+
+    let target = Path::new(&meta.original_path);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent).map_err(|e| {
+                TrashActionError::Io(format!("Failed to create parent directories: {}", e))
+            })?;
+        }
+    }
+
+    let dest = validate_dest(&meta.original_path)
+        .map_err(|e| TrashActionError::BadRequest(e.to_string()))?;
+
+    if dest.exists() || fs::symlink_metadata(&dest).is_ok() {
+        return Err(TrashActionError::Conflict(
+            "Destination already exists".to_string(),
+        ));
+    }
+
+    move_entry(&payload_path, &dest)
+        .map_err(|e| TrashActionError::Io(format!("Failed to restore item: {}", e)))?;
+    let _ = fs::remove_dir_all(&entry_dir);
+
+    Ok(meta)
+}
+
+fn delete_trash_entry_in(trash_root: &Path, id: &str, now: i64) -> Result<(), TrashActionError> {
+    let clean_id = parse_trash_uuid(id).map_err(|e| TrashActionError::BadRequest(e.to_string()))?;
+    let _ = purge_expired_trash_in(trash_root, now);
+
+    let entry_dir = trash_root.join(&clean_id);
+    if !entry_dir.exists() {
+        return Err(TrashActionError::NotFound(
+            "Trash item not found".to_string(),
+        ));
+    }
+
+    fs::remove_dir_all(&entry_dir)
+        .map_err(|e| TrashActionError::Io(format!("Failed to delete trash item: {}", e)))
+}
+
+fn empty_trash_in(trash_root: &Path) -> std::io::Result<usize> {
+    if !trash_root.exists() {
+        return Ok(0);
+    }
+    let mut deleted = 0usize;
+    for entry in fs::read_dir(trash_root)? {
+        let entry = entry?;
+        let p = entry.path();
+        let res = if p.is_dir() {
+            fs::remove_dir_all(&p)
+        } else {
+            fs::remove_file(&p)
+        };
+        if res.is_ok() {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
 pub async fn delete_item(
     user: crate::auth::AuthenticatedUser,
     audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
@@ -757,19 +1134,16 @@ pub async fn delete_item(
         return HttpResponse::BadRequest().json("Deleting system root directories is forbidden");
     }
 
-    if let Err(reason) = guard_recursive_delete(&path, &crate::api::auth::get_data_dir()) {
+    let data_dir = crate::api::auth::get_data_dir();
+    if let Err(reason) = guard_recursive_delete(&path, &data_dir) {
         audit.log_denied(&user, "FILE_DELETE", Some(&query.path), Some(reason));
         return HttpResponse::BadRequest().json(reason);
     }
 
-    let result = if path.is_dir() {
-        fs::remove_dir_all(&path)
-    } else {
-        fs::remove_file(&path)
-    };
-
-    match result {
-        Ok(_) => {
+    let trash_root = trash_root_dir(&data_dir);
+    let now = chrono::Utc::now().timestamp();
+    match move_to_trash_in(&path, &trash_root, &user.username, now) {
+        Ok(meta) => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
@@ -777,9 +1151,12 @@ pub async fn delete_item(
                 Some(&query.path),
                 &user.client_ip,
                 "SUCCESS",
-                None,
+                Some("Moved to trash"),
             );
-            HttpResponse::Ok().json("Deleted successfully")
+            HttpResponse::Ok().json(serde_json::json!({
+                "message": "Moved to trash",
+                "id": meta.id
+            }))
         }
         Err(e) => {
             audit.log(
@@ -791,7 +1168,173 @@ pub async fn delete_item(
                 "FAILED",
                 Some(&e.to_string()),
             );
-            HttpResponse::InternalServerError().json(format!("Failed to delete: {}", e))
+            HttpResponse::InternalServerError().json(format!("Failed to move to trash: {}", e))
+        }
+    }
+}
+
+pub async fn list_trash(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+) -> impl Responder {
+    if user.require_admin().is_err() {
+        audit.log_denied(&user, "FILE_TRASH_LIST", None, Some("Requires Admin role"));
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
+
+    let trash_root = trash_root_dir(&crate::api::auth::get_data_dir());
+    let now = chrono::Utc::now().timestamp();
+    match list_trash_in(&trash_root, now) {
+        Ok(items) => HttpResponse::Ok().json(items),
+        Err(e) => HttpResponse::InternalServerError().json(format!("Failed to list trash: {}", e)),
+    }
+}
+
+pub async fn restore_trash_item(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    body: web::Json<TrashIdRequest>,
+) -> impl Responder {
+    if user.require_admin().is_err() {
+        audit.log_denied(
+            &user,
+            "FILE_TRASH_RESTORE",
+            Some(&body.id),
+            Some("Requires Admin role"),
+        );
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
+
+    let trash_root = trash_root_dir(&crate::api::auth::get_data_dir());
+    let now = chrono::Utc::now().timestamp();
+    let roots = configured_file_roots();
+
+    match restore_trash_in_with_validator(&trash_root, &body.id, now, true, roots, |p| {
+        validate_for_user(&user, p, true)
+    }) {
+        Ok(meta) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_RESTORE",
+                Some(&meta.original_path),
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "message": "Restored successfully",
+                "original_path": meta.original_path
+            }))
+        }
+        Err(TrashActionError::BadRequest(msg)) => HttpResponse::BadRequest().json(msg),
+        Err(TrashActionError::NotFound(msg)) => HttpResponse::NotFound().json(msg),
+        Err(TrashActionError::Conflict(msg)) => HttpResponse::Conflict().json(msg),
+        Err(TrashActionError::Io(msg)) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_RESTORE",
+                Some(&body.id),
+                &user.client_ip,
+                "FAILED",
+                Some(&msg),
+            );
+            HttpResponse::InternalServerError().json(msg)
+        }
+    }
+}
+
+pub async fn delete_trash_item(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+    query: web::Query<TrashIdRequest>,
+) -> impl Responder {
+    if user.require_admin().is_err() {
+        audit.log_denied(
+            &user,
+            "FILE_TRASH_DELETE",
+            Some(&query.id),
+            Some("Requires Admin role"),
+        );
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
+
+    let trash_root = trash_root_dir(&crate::api::auth::get_data_dir());
+    let now = chrono::Utc::now().timestamp();
+    match delete_trash_entry_in(&trash_root, &query.id, now) {
+        Ok(()) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_DELETE",
+                Some(&query.id),
+                &user.client_ip,
+                "SUCCESS",
+                None,
+            );
+            HttpResponse::Ok().json("Permanently deleted")
+        }
+        Err(TrashActionError::BadRequest(msg)) => HttpResponse::BadRequest().json(msg),
+        Err(TrashActionError::NotFound(msg)) => HttpResponse::NotFound().json(msg),
+        Err(TrashActionError::Conflict(msg)) => HttpResponse::Conflict().json(msg),
+        Err(TrashActionError::Io(msg)) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_DELETE",
+                Some(&query.id),
+                &user.client_ip,
+                "FAILED",
+                Some(&msg),
+            );
+            HttpResponse::InternalServerError().json(msg)
+        }
+    }
+}
+
+pub async fn empty_trash(
+    user: crate::auth::AuthenticatedUser,
+    audit: web::Data<std::sync::Arc<crate::audit::AuditLogger>>,
+) -> impl Responder {
+    if user.require_admin().is_err() {
+        audit.log_denied(&user, "FILE_TRASH_EMPTY", None, Some("Requires Admin role"));
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Insufficient permissions"
+        }));
+    }
+
+    let trash_root = trash_root_dir(&crate::api::auth::get_data_dir());
+    match empty_trash_in(&trash_root) {
+        Ok(deleted) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_EMPTY",
+                None,
+                &user.client_ip,
+                "SUCCESS",
+                Some(&format!("Deleted {} items", deleted)),
+            );
+            HttpResponse::Ok().json(serde_json::json!({ "deleted": deleted }))
+        }
+        Err(e) => {
+            audit.log(
+                &user.username,
+                user.role.as_str(),
+                "FILE_TRASH_EMPTY",
+                None,
+                &user.client_ip,
+                "FAILED",
+                Some(&e.to_string()),
+            );
+            HttpResponse::InternalServerError().json(format!("Failed to empty trash: {}", e))
         }
     }
 }
@@ -1258,5 +1801,138 @@ mod tests {
                 "/dev/zero must not be considered a regular file"
             );
         }
+    }
+
+    #[test]
+    fn test_trash_move_and_restore() {
+        let root = scratch_dir("trash_move_restore");
+        let trash_root = root.join("data").join(TRASH_DIR_NAME);
+        let work_dir = root.join("work");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let file_path = work_dir.join("hello.txt");
+        fs::write(&file_path, b"hello trash").unwrap();
+
+        let now = 1_700_000_000;
+        let meta = move_to_trash_in(&file_path, &trash_root, "admin", now).unwrap();
+        assert!(!file_path.exists(), "original file should be moved");
+        assert!(trash_root.join(&meta.id).join("payload").exists());
+        assert!(trash_root.join(&meta.id).join("meta.json").exists());
+        assert_eq!(meta.name, "hello.txt");
+        assert_eq!(meta.expires_at, now + TRASH_RETENTION_SECS);
+        assert_eq!(meta.deleted_by, "admin");
+        assert!(!meta.is_dir);
+        assert_eq!(meta.size, 11);
+
+        let listed = list_trash_in(&trash_root, now + 100).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, meta.id);
+
+        // Remove parent dir to verify restore recreates parent directories.
+        fs::remove_dir_all(&work_dir).unwrap();
+
+        let restored = restore_trash_in_with_validator(
+            &trash_root,
+            &meta.id,
+            now + 200,
+            true,
+            &FileRoots::Unrestricted,
+            |p| validate_with_roots(p, true, true, &FileRoots::Unrestricted),
+        )
+        .unwrap();
+        assert_eq!(restored.id, meta.id);
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), "hello trash");
+        assert!(!trash_root.join(&meta.id).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_trash_restore_conflict_when_destination_exists() {
+        let root = scratch_dir("trash_conflict");
+        let trash_root = root.join("data").join(TRASH_DIR_NAME);
+        let work_dir = root.join("work");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let file_path = work_dir.join("dup.txt");
+        fs::write(&file_path, b"v1").unwrap();
+        let now = 1_700_000_000;
+        let meta = move_to_trash_in(&file_path, &trash_root, "admin", now).unwrap();
+
+        // Recreate destination file before restoring.
+        fs::write(&file_path, b"v2").unwrap();
+
+        let err = restore_trash_in_with_validator(
+            &trash_root,
+            &meta.id,
+            now + 10,
+            true,
+            &FileRoots::Unrestricted,
+            |p| validate_with_roots(p, true, true, &FileRoots::Unrestricted),
+        )
+        .unwrap_err();
+        assert!(matches!(err, TrashActionError::Conflict(_)));
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), "v2");
+        assert!(trash_root.join(&meta.id).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_trash_30_day_expiry_auto_purge() {
+        let root = scratch_dir("trash_expiry");
+        let trash_root = root.join("data").join(TRASH_DIR_NAME);
+        let work_dir = root.join("work");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let old_file = work_dir.join("old.txt");
+        let fresh_file = work_dir.join("fresh.txt");
+        fs::write(&old_file, b"old").unwrap();
+        fs::write(&fresh_file, b"fresh").unwrap();
+
+        let t0 = 1_700_000_000;
+        let old_meta = move_to_trash_in(&old_file, &trash_root, "admin", t0).unwrap();
+        let fresh_meta =
+            move_to_trash_in(&fresh_file, &trash_root, "admin", t0 + 10 * 86400).unwrap();
+
+        // At t0 + 30 days, old_meta has expires_at == now so it must be purged;
+        // fresh_meta has 10 days left so it stays.
+        let now = t0 + TRASH_RETENTION_SECS;
+        let listed = list_trash_in(&trash_root, now).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, fresh_meta.id);
+        assert!(!trash_root.join(&old_meta.id).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_trash_permanent_delete_and_empty() {
+        let root = scratch_dir("trash_perm_del");
+        let trash_root = root.join("data").join(TRASH_DIR_NAME);
+        let work_dir = root.join("work");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let f1 = work_dir.join("a.txt");
+        let d1 = work_dir.join("subdir");
+        fs::write(&f1, b"a").unwrap();
+        fs::create_dir_all(&d1).unwrap();
+        fs::write(d1.join("b.txt"), b"bb").unwrap();
+
+        let now = 1_700_000_000;
+        let m1 = move_to_trash_in(&f1, &trash_root, "admin", now).unwrap();
+        let m2 = move_to_trash_in(&d1, &trash_root, "admin", now).unwrap();
+        assert!(m2.is_dir);
+        assert_eq!(m2.size, 2);
+
+        delete_trash_entry_in(&trash_root, &m1.id, now + 1).unwrap();
+        assert!(!trash_root.join(&m1.id).exists());
+        assert!(trash_root.join(&m2.id).exists());
+
+        let emptied = empty_trash_in(&trash_root).unwrap();
+        assert_eq!(emptied, 1);
+        assert!(list_trash_in(&trash_root, now + 2).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

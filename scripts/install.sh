@@ -156,8 +156,8 @@ fetch_version() {
         | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/' || true)"
 
     if [[ -z "$LATEST" ]]; then
-        log_warn "Could not resolve latest release tag from GitHub API, falling back to v0.96.0"
-        echo "v0.96.0"
+        log_warn "Could not resolve latest release tag from GitHub API, falling back to v0.99.0"
+        echo "v0.99.0"
     else
         echo "$LATEST"
     fi
@@ -236,8 +236,27 @@ setup_system_user_and_dirs() {
     install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0700 "${DATA_DIR}/certs"
     # /var/lib/wadm/apps (0755 - App Store Docker Compose projects)
     install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "${DATA_DIR}/apps"
+    # /var/lib/wadm/sites (0755 - Hosted website roots)
+    install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "${DATA_DIR}/sites"
     # /run/wadm (0755 - Unix Domain Socket directory)
     install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "$RUN_DIR"
+
+    # /etc/wadm (0750) and optional /etc/wadm/wadm.env (0640)
+    install -d -o root -g "$SERVICE_GROUP" -m 0750 /etc/wadm
+    if [[ ! -e /etc/wadm/wadm.env ]]; then
+        cat <<'EOF' > /etc/wadm/wadm.env
+# WADM runtime environment configuration
+# Uncomment and adjust values as needed, then run: systemctl restart wadm
+#
+# WADM_PORT=8168
+# WADM_PUBLIC_URL=https://panel.example.com
+# WADM_TRUST_PROXY=true
+# WADM_ALLOWED_ORIGINS=https://panel.example.com
+# RUST_LOG=info
+EOF
+        chown "root:${SERVICE_GROUP}" /etc/wadm/wadm.env
+        chmod 0640 /etc/wadm/wadm.env
+    fi
 
     log_success "Directories configured with strict permissions"
 }
@@ -296,6 +315,7 @@ RestartSec=5s
 LimitNOFILE=65536
 Environment=RUST_LOG=info
 Environment=WADM_DATA_DIR=${DATA_DIR}
+EnvironmentFile=-/etc/wadm/wadm.env
 
 # Process Hardening
 ProtectSystem=strict

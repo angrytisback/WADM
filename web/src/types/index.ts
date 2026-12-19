@@ -30,6 +30,77 @@ export interface SystemStats {
     cpu_temp: number;
 }
 
+export interface BoardInfo {
+    sys_vendor?: string | null;
+    product_name?: string | null;
+    board_vendor?: string | null;
+    board_name?: string | null;
+    bios_version?: string | null;
+    bios_date?: string | null;
+}
+
+export interface CpuCacheInfo {
+    level: number;
+    cache_type: string;
+    size_kb: number;
+    ways_of_associativity?: number | null;
+    coherency_line_size?: number | null;
+}
+
+export interface CpuHardwareInfo {
+    brand: string;
+    vendor_id: string;
+    physical_cores: number;
+    logical_threads: number;
+    base_mhz?: number | null;
+    max_mhz?: number | null;
+    caches: CpuCacheInfo[];
+}
+
+export interface GpuHardwareSpec {
+    name: string;
+    vendor: string;
+    pci_id: string;
+    vram_total: number;
+    driver_version?: string | null;
+    pcie_link_speed?: string | null;
+    pcie_link_width?: number | null;
+}
+
+export interface NetworkInterfaceHardware {
+    name: string;
+    mac_address?: string | null;
+    driver?: string | null;
+    operstate: string;
+    speed_mbps?: number | null;
+    duplex?: string | null;
+    mtu?: number | null;
+    is_wireless: boolean;
+}
+
+export interface StorageDeviceHardware {
+    name: string;
+    model?: string | null;
+    vendor?: string | null;
+    serial?: string | null;
+    firmware?: string | null;
+    size_bytes: number;
+    device_type: string;
+    logical_block_size?: number | null;
+    physical_block_size?: number | null;
+    read_ahead_kb?: number | null;
+    write_cache?: string | null;
+    scheduler?: string | null;
+}
+
+export interface HardwareInventory {
+    board: BoardInfo;
+    cpu: CpuHardwareInfo;
+    gpu_specs: GpuHardwareSpec[];
+    network_interfaces: NetworkInterfaceHardware[];
+    storage_devices: StorageDeviceHardware[];
+}
+
 export interface SystemInfo {
     os_name: string;
     os_version: string;
@@ -56,6 +127,7 @@ export interface SystemInfo {
         temperature: number | null;
         power_on_hours: number | null;
     }[];
+    hardware?: HardwareInventory;
 }
 
 export interface Dependency {
@@ -327,6 +399,7 @@ export type SiteStatusValue = 'creating' | 'running' | 'stopped' | 'updating' | 
 export interface Site {
     id: string;
     domain: string;
+    aliases?: string[];
     runtime_kind: SiteRuntimeKind;
     nginx_version: string;
     php_version: string | null;
@@ -352,6 +425,7 @@ export interface SiteRuntimeCatalog {
 
 export interface SiteCreateRequest {
     domain: string;
+    aliases?: string[];
     runtime_kind: SiteRuntimeKind;
     nginx_version?: string;
     php_version?: string;
@@ -364,6 +438,7 @@ export interface SiteRuntimeUpdate {
     php_version?: string;
     memory_limit_mb?: number;
     cpus?: number;
+    aliases?: string[];
 }
 
 export interface SitePhpSettings {

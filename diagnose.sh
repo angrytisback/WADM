@@ -1,40 +1,46 @@
 #!/bin/bash
+PORT="${WADM_PORT:-8168}"
+
 echo "=== WADM Diagnostic Tool ==="
-echo "1. Checking if wadm process is running..."
-if pgrep -x "wadm" > /dev/null
-then
-    echo "WADM is RUNNING (PID: $(pgrep -x wadm))"
+echo "1. Checking if wadm service/process is running..."
+if command -v systemctl > /dev/null 2>&1 && systemctl is-active --quiet wadm; then
+    echo "WADM systemd service is ACTIVE."
+elif pgrep -x "wadm" > /dev/null 2>&1; then
+    echo "WADM process is RUNNING (PID: $(pgrep -x wadm | tr '\n' ' '))."
 else
     echo "WADM is NOT RUNNING."
-    echo "   Please start it with: sudo -E cargo run --release"
+    echo "   Inspect service status with: sudo systemctl status wadm"
+    echo "   Inspect recent logs with:    journalctl -u wadm -n 50 --no-pager"
     exit 1
 fi
 
 echo "--------------------------------"
-echo "2. Checking ports..."
-if sudo ss -tulpn | grep ':8168' > /dev/null
-then
-    echo "Port 8168 is OPEN and listening."
+echo "2. Checking port ${PORT}..."
+if (ss -tulpn 2>/dev/null || sudo -n ss -tulpn 2>/dev/null) | grep -qE ":${PORT}([[:space:]]|$)"; then
+    echo "Port ${PORT} is OPEN and listening."
 else
-    echo "Port 8168 is NOT listening. Application might be starting up or failed to bind."
+    echo "Port ${PORT} is NOT listening. Application might be starting up or failed to bind."
+    echo "   Check logs with: journalctl -u wadm -n 50 --no-pager"
     exit 1
 fi
 
 echo "--------------------------------"
-echo "3. Testing Local Connection..."
-curl -v http://localhost:8168 > /dev/null 2>&1
-RET=$?
-if [ $RET -eq 0 ]; then
-    echo "Local connection SUCCESSFUL."
+echo "3. Testing Local Health Endpoint (/api/health)..."
+if curl -fsS "http://127.0.0.1:${PORT}/api/health" > /dev/null 2>&1; then
+    echo "Local HTTP health check SUCCESSFUL (http://127.0.0.1:${PORT}/api/health)."
+elif curl -fsSk "https://127.0.0.1:${PORT}/api/health" > /dev/null 2>&1; then
+    echo "Local HTTPS health check SUCCESSFUL (https://127.0.0.1:${PORT}/api/health)."
 else
-    echo "Local connection FAILED (curl exit code: $RET)."
-    echo "  If local works but remote fails, it is a FIREWALL issue."
+    echo "Local health check FAILED on both HTTP and HTTPS for port ${PORT}."
+    echo "   Inspect service status with: sudo systemctl status wadm"
+    echo "   Inspect recent logs with:    journalctl -u wadm -n 50 --no-pager"
+    echo "   If local works but remote fails, it is a FIREWALL issue."
 fi
 
 echo "--------------------------------"
 echo "4. Checking Firewall (UFW)..."
-if command -v ufw > /dev/null; then
-    sudo ufw status | grep 8168
+if command -v ufw > /dev/null 2>&1; then
+    sudo ufw status | grep "${PORT}" || echo "No UFW rule matching port ${PORT}."
 else
-    echo "UFW not installed/found. Check protection manually (iptables/AWS Security Groups)."
+    echo "UFW not installed/found. Check protection manually (nftables/iptables/Security Groups)."
 fi

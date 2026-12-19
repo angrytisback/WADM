@@ -2,7 +2,7 @@
 
 use crate::audit::AuditLogger;
 use crate::auth::RequireAdmin;
-use crate::dns::service::{DnsService, PlanRequest, CLOUDFLARE};
+use crate::dns::service::{DnsService, PlanRequest, CLOUDFLARE, HETZNER, SUPPORTED_PROVIDERS};
 use crate::dns::DnsError;
 use crate::jobs::{DnsOp, JobManager, JobTaskPayload};
 use actix_web::{web, HttpResponse};
@@ -22,24 +22,23 @@ pub fn error_response(err: &DnsError) -> HttpResponse {
     let (mut builder, fix) = match err {
         DnsError::Unauthorized => (
             HttpResponse::BadRequest(),
-            "Create a new API token in Cloudflare (My Profile \u{2192} API Tokens) and paste it again."
-                .to_string(),
+            "Create a new API token in your DNS provider dashboard and paste it again.".to_string(),
         ),
         DnsError::MissingPermission(p) => (
             HttpResponse::BadRequest(),
-            format!("Edit the token in Cloudflare and add the permission: {p}."),
+            format!("Edit the token in your DNS provider and add the permission: {p}."),
         ),
         DnsError::NotFound(_) => (
             HttpResponse::NotFound(),
-            "Check that the domain is on the connected Cloudflare account.".to_string(),
+            "Check that the domain is on the connected DNS provider account.".to_string(),
         ),
         DnsError::RateLimited => (
             HttpResponse::TooManyRequests(),
-            "Cloudflare is rate limiting requests; wait a minute and try again.".to_string(),
+            "The DNS provider is rate limiting requests; wait a minute and try again.".to_string(),
         ),
         DnsError::Upstream(_) => (
             HttpResponse::BadGateway(),
-            "Cloudflare did not answer as expected; try again shortly.".to_string(),
+            "The DNS provider did not answer as expected; try again shortly.".to_string(),
         ),
         DnsError::Invalid(_) => (
             HttpResponse::BadRequest(),
@@ -57,28 +56,39 @@ pub fn error_response(err: &DnsError) -> HttpResponse {
 fn not_connected() -> HttpResponse {
     HttpResponse::Conflict().json(json!({
         "error": "No DNS provider is connected",
-        "fix": "Connect Cloudflare on the DNS page first.",
+        "fix": "Connect Cloudflare or Hetzner DNS on the DNS page first.",
+    }))
+}
+
+fn unknown_provider(provider: &str) -> HttpResponse {
+    HttpResponse::NotFound().json(json!({
+        "error": format!("Unknown DNS provider '{provider}'"),
+        "fix": "Use 'cloudflare' or 'hetzner'.",
     }))
 }
 
 pub async fn list_providers(_admin: RequireAdmin, dns: web::Data<Arc<DnsService>>) -> HttpResponse {
-    HttpResponse::Ok().json(json!([{ "provider": CLOUDFLARE, "connected": dns.is_connected() }]))
+    HttpResponse::Ok().json(json!([
+        { "provider": CLOUDFLARE, "connected": dns.is_provider_connected(CLOUDFLARE) },
+        { "provider": HETZNER, "connected": dns.is_provider_connected(HETZNER) },
+    ]))
 }
 
-pub async fn connect_cloudflare(
-    admin: RequireAdmin,
-    dns: web::Data<Arc<DnsService>>,
-    audit: web::Data<Arc<AuditLogger>>,
-    body: web::Json<ConnectRequest>,
+async fn do_connect(
+    admin: &RequireAdmin,
+    dns: &web::Data<Arc<DnsService>>,
+    audit: &web::Data<Arc<AuditLogger>>,
+    provider: &str,
+    token: &str,
 ) -> HttpResponse {
     let user = &admin.0;
-    match dns.connect(&body.token).await {
+    match dns.connect_provider(provider, token).await {
         Ok(zones) => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
                 "DNS_PROVIDER_CONNECT",
-                Some(CLOUDFLARE),
+                Some(provider),
                 &user.client_ip,
                 "SUCCESS",
                 Some(&format!("Connected with access to {} zone(s)", zones.len())),
@@ -90,7 +100,7 @@ pub async fn connect_cloudflare(
                 &user.username,
                 user.role.as_str(),
                 "DNS_PROVIDER_CONNECT",
-                Some(CLOUDFLARE),
+                Some(provider),
                 &user.client_ip,
                 "FAILURE",
                 Some(&e.to_string()),
@@ -100,19 +110,20 @@ pub async fn connect_cloudflare(
     }
 }
 
-pub async fn disconnect_cloudflare(
-    admin: RequireAdmin,
-    dns: web::Data<Arc<DnsService>>,
-    audit: web::Data<Arc<AuditLogger>>,
+fn do_disconnect(
+    admin: &RequireAdmin,
+    dns: &web::Data<Arc<DnsService>>,
+    audit: &web::Data<Arc<AuditLogger>>,
+    provider: &str,
 ) -> HttpResponse {
     let user = &admin.0;
-    match dns.disconnect() {
+    match dns.disconnect_provider(provider) {
         Ok(()) => {
             audit.log(
                 &user.username,
                 user.role.as_str(),
                 "DNS_PROVIDER_DISCONNECT",
-                Some(CLOUDFLARE),
+                Some(provider),
                 &user.client_ip,
                 "SUCCESS",
                 None,
@@ -124,7 +135,7 @@ pub async fn disconnect_cloudflare(
                 &user.username,
                 user.role.as_str(),
                 "DNS_PROVIDER_DISCONNECT",
-                Some(CLOUDFLARE),
+                Some(provider),
                 &user.client_ip,
                 "FAILURE",
                 Some(&e.to_string()),
@@ -132,6 +143,50 @@ pub async fn disconnect_cloudflare(
             error_response(&e)
         }
     }
+}
+
+pub async fn connect_provider(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    audit: web::Data<Arc<AuditLogger>>,
+    path: web::Path<String>,
+    body: web::Json<ConnectRequest>,
+) -> HttpResponse {
+    let provider = path.into_inner();
+    if !SUPPORTED_PROVIDERS.contains(&provider.as_str()) {
+        return unknown_provider(&provider);
+    }
+    do_connect(&admin, &dns, &audit, &provider, &body.token).await
+}
+
+pub async fn disconnect_provider(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    audit: web::Data<Arc<AuditLogger>>,
+    path: web::Path<String>,
+) -> HttpResponse {
+    let provider = path.into_inner();
+    if !SUPPORTED_PROVIDERS.contains(&provider.as_str()) {
+        return unknown_provider(&provider);
+    }
+    do_disconnect(&admin, &dns, &audit, &provider)
+}
+
+pub async fn connect_cloudflare(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    audit: web::Data<Arc<AuditLogger>>,
+    body: web::Json<ConnectRequest>,
+) -> HttpResponse {
+    do_connect(&admin, &dns, &audit, CLOUDFLARE, &body.token).await
+}
+
+pub async fn disconnect_cloudflare(
+    admin: RequireAdmin,
+    dns: web::Data<Arc<DnsService>>,
+    audit: web::Data<Arc<AuditLogger>>,
+) -> HttpResponse {
+    do_disconnect(&admin, &dns, &audit, CLOUDFLARE)
 }
 
 pub async fn list_zones(_admin: RequireAdmin, dns: web::Data<Arc<DnsService>>) -> HttpResponse {

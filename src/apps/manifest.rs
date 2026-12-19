@@ -120,7 +120,7 @@ volumes:
             id: "wireguard".to_string(),
             name: "WireGuard VPN".to_string(),
             description: "Fast, modern, secure VPN tunnel with state-of-the-art cryptography.".to_string(),
-            icon: "https://upload.wikimedia.org/wikipedia/commons/e/e0/WireGuard_logo.svg".to_string(),
+            icon: "https://cdn.jsdelivr.net/gh/selfhst/icons/svg/wireguard.svg".to_string(),
             ports: AppPortConfig {
                 internal_web_port: None,
                 exposed_network_ports: vec![DirectPortRequirement {
@@ -255,7 +255,7 @@ volumes:
             id: "portainer".to_string(),
             name: "Portainer CE".to_string(),
             description: "Web-based container management interface for Docker engines and swarms.".to_string(),
-            icon: "https://www.portainer.io/hubfs/Portainer%20Icon%20Colour.svg".to_string(),
+            icon: "https://cdn.jsdelivr.net/gh/selfhst/icons/svg/portainer.svg".to_string(),
             ports: AppPortConfig {
                 internal_web_port: Some(9000),
                 exposed_network_ports: vec![],

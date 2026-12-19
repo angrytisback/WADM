@@ -70,7 +70,7 @@ impl ProxyDatabase {
     }
 
     pub fn create_or_update_route(&self, route: &ProxyRoute) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         // Remove prior route for this app_id if replacing
         conn.execute(
             "DELETE FROM proxy_routes WHERE app_id = ?1",
@@ -93,7 +93,7 @@ impl ProxyDatabase {
     }
 
     pub fn get_route_by_app_id(&self, app_id: &str) -> Result<Option<ProxyRoute>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, app_id, domain, path_prefix, target_url, websocket_support, created_at
              FROM proxy_routes WHERE app_id = ?1 LIMIT 1",
@@ -116,7 +116,7 @@ impl ProxyDatabase {
     }
 
     pub fn get_route_by_domain(&self, domain: &str) -> Result<Option<ProxyRoute>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, app_id, domain, path_prefix, target_url, websocket_support, created_at
              FROM proxy_routes WHERE LOWER(domain) = LOWER(?1) LIMIT 1",
@@ -143,7 +143,7 @@ impl ProxyDatabase {
         &self,
         prefix: &str,
     ) -> Result<Option<ProxyRoute>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, app_id, domain, path_prefix, target_url, websocket_support, created_at
              FROM proxy_routes WHERE path_prefix = ?1 LIMIT 1",
@@ -166,7 +166,7 @@ impl ProxyDatabase {
     }
 
     pub fn list_routes(&self) -> Result<Vec<ProxyRoute>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, app_id, domain, path_prefix, target_url, websocket_support, created_at
              FROM proxy_routes ORDER BY created_at DESC",
@@ -192,7 +192,7 @@ impl ProxyDatabase {
     }
 
     pub fn delete_route_by_app_id(&self, app_id: &str) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let affected = conn.execute(
             "DELETE FROM proxy_routes WHERE app_id = ?1",
             params![app_id],
@@ -202,7 +202,7 @@ impl ProxyDatabase {
 
     #[allow(dead_code)]
     pub fn delete_route_by_id(&self, id: &str) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let affected = conn.execute("DELETE FROM proxy_routes WHERE id = ?1", params![id])?;
         Ok(affected > 0)
     }

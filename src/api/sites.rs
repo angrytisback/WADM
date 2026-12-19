@@ -16,7 +16,7 @@ use crate::jobs::{JobManager, JobTaskPayload, SiteOp};
 use crate::proxy::ProxyDatabase;
 use crate::sites::catalog::RuntimeCatalog;
 use crate::sites::config::{LogKind, DEFAULT_LOG_LINES};
-use crate::sites::registry::register_site;
+use crate::sites::registry::{ensure_aliases_available, register_site};
 use crate::sites::{
     is_valid_site_id, Site, SiteConfig, SiteCreateRequest, SiteError, SiteRuntimeDriver,
     SiteRuntimeUpdate, SiteStatus, SitesDatabase,
@@ -85,21 +85,58 @@ impl SitesState {
 
 /// A site as the API returns it. `docroot` is only revealed to operators and admins.
 #[derive(Serialize)]
-struct SiteView<'a> {
+struct SiteView {
     #[serde(flatten)]
-    site: &'a Site,
+    site: Site,
     #[serde(skip_serializing_if = "Option::is_none")]
     docroot: Option<String>,
 }
 
-fn view<'a>(state: &SitesState, user: &AuthenticatedUser, site: &'a Site) -> SiteView<'a> {
+fn ssl_config_covers_domain(cfg: &crate::ssl::SslConfig, domain: &str) -> bool {
+    if !cfg.enabled {
+        return false;
+    }
+    let Some(cert_domain) = cfg.domain.as_deref() else {
+        return false;
+    };
+    crate::ssl::domain_matches_pattern(cert_domain, domain)
+}
+
+fn ssl_covers_domain(
+    ssl_db: &Option<web::Data<Arc<crate::ssl::SslDatabase>>>,
+    domain: &str,
+) -> bool {
+    let Some(db) = ssl_db.as_ref() else {
+        return false;
+    };
+    let Ok(cfg) = db.get_config() else {
+        return false;
+    };
+    if ssl_config_covers_domain(&cfg, domain) {
+        return true;
+    }
+    if !cfg.enabled {
+        return false;
+    }
+    db.list_certificates()
+        .map(|certs| {
+            certs
+                .iter()
+                .any(|c| crate::ssl::domain_matches_pattern(&c.domain, domain))
+        })
+        .unwrap_or(false)
+}
+
+fn view(state: &SitesState, user: &AuthenticatedUser, ssl_covered: bool, site: &Site) -> SiteView {
+    let mut out = site.clone();
+    out.ssl_enabled = out.ssl_enabled || ssl_covered;
     SiteView {
-        site,
         docroot: user
             .require_operator()
             .is_ok()
-            .then(|| state.docroot(site))
+            .then(|| state.docroot(&out))
             .flatten(),
+        site: out,
     }
 }
 
@@ -268,12 +305,30 @@ pub async fn get_runtimes(state: web::Data<SitesState>) -> impl Responder {
     }))
 }
 
-pub async fn list_sites(user: AuthenticatedUser, state: web::Data<SitesState>) -> impl Responder {
+pub async fn list_sites(
+    user: AuthenticatedUser,
+    state: web::Data<SitesState>,
+    ssl_db: Option<web::Data<Arc<crate::ssl::SslDatabase>>>,
+) -> impl Responder {
+    let ssl_cfg = ssl_db.as_ref().and_then(|db| db.get_config().ok());
+    let domain_certs = ssl_db
+        .as_ref()
+        .filter(|_| ssl_cfg.as_ref().is_some_and(|c| c.enabled))
+        .and_then(|db| db.list_certificates().ok())
+        .unwrap_or_default();
     match state.db.list() {
         Ok(sites) => HttpResponse::Ok().json(
             sites
                 .iter()
-                .map(|s| view(&state, &user, s))
+                .map(|s| {
+                    let covered_by_panel = ssl_cfg
+                        .as_ref()
+                        .is_some_and(|cfg| ssl_config_covers_domain(cfg, &s.domain));
+                    let covered_by_domain_cert = domain_certs
+                        .iter()
+                        .any(|c| crate::ssl::domain_matches_pattern(&c.domain, &s.domain));
+                    view(&state, &user, covered_by_panel || covered_by_domain_cert, s)
+                })
                 .collect::<Vec<_>>(),
         ),
         Err(e) => error_response(&e),
@@ -284,9 +339,13 @@ pub async fn get_site(
     user: AuthenticatedUser,
     path: web::Path<String>,
     state: web::Data<SitesState>,
+    ssl_db: Option<web::Data<Arc<crate::ssl::SslDatabase>>>,
 ) -> impl Responder {
     match load_site(&state, &path) {
-        Ok(site) => HttpResponse::Ok().json(view(&state, &user, &site)),
+        Ok(site) => {
+            let covered = ssl_covers_domain(&ssl_db, &site.domain);
+            HttpResponse::Ok().json(view(&state, &user, covered, &site))
+        }
         Err(e) => error_response(&e),
     }
 }
@@ -397,12 +456,25 @@ pub async fn update_runtime(
             "the site already uses this runtime configuration".into(),
         ));
     }
+    if target.aliases != site.aliases {
+        if let Err(e) = ensure_aliases_available(&state.db, &state.proxy, &site.id, &target.aliases)
+        {
+            audit_failed(
+                &audit,
+                &user,
+                "SITE_RUNTIME_UPDATE",
+                &site.domain,
+                &e.to_string(),
+            );
+            return error_response(&e);
+        }
+    }
     let before = match begin_operation(&state, &site) {
         Ok(s) => s,
         Err(resp) => return *resp,
     };
     let detail = format!(
-        "nginx {} -> {}, php {} -> {}, mem {} -> {} MB, cpus {} -> {}",
+        "nginx {} -> {}, php {} -> {}, mem {} -> {} MB, cpus {} -> {}, aliases [{}] -> [{}]",
         before.nginx_version,
         target.nginx_version,
         before.php_version.as_deref().unwrap_or("-"),
@@ -410,7 +482,9 @@ pub async fn update_runtime(
         before.memory_limit_mb,
         target.memory_limit_mb,
         before.cpus,
-        target.cpus
+        target.cpus,
+        before.aliases.join(", "),
+        target.aliases.join(", "),
     );
     run_operation(
         &state,
@@ -641,5 +715,31 @@ pub async fn get_logs(
     match state.driver.read_logs(&site, kind, query.lines).await {
         Ok(content) => HttpResponse::Ok().json(json!({ "kind": query.kind, "content": content })),
         Err(e) => error_response(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssl::SslConfig;
+
+    #[test]
+    fn ssl_config_coverage_handles_exact_and_single_label_wildcards() {
+        let mut cfg = SslConfig {
+            enabled: false,
+            domain: Some("example.com".into()),
+            ..Default::default()
+        };
+        assert!(!ssl_config_covers_domain(&cfg, "example.com"));
+
+        cfg.enabled = true;
+        assert!(ssl_config_covers_domain(&cfg, "Example.COM"));
+        assert!(!ssl_config_covers_domain(&cfg, "blog.example.com"));
+
+        cfg.domain = Some("*.Example.com".into());
+        assert!(ssl_config_covers_domain(&cfg, "blog.example.com"));
+        assert!(!ssl_config_covers_domain(&cfg, "a.b.example.com"));
+        assert!(!ssl_config_covers_domain(&cfg, "example.com"));
+        assert!(!ssl_config_covers_domain(&cfg, "badexample.com"));
     }
 }

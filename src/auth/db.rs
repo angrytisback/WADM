@@ -144,7 +144,7 @@ impl UserDatabase {
 
     fn init_revocation_cache(&self) {
         let now = Utc::now().timestamp();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         // 1. Load active revoked tokens
         if let Ok(mut stmt) =
@@ -181,7 +181,7 @@ impl UserDatabase {
 
     fn auto_migrate_legacy_auth(&self) {
         let count: i64 = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
                 .unwrap_or(0)
         };
@@ -191,7 +191,7 @@ impl UserDatabase {
             if let Some(store) = crate::api::auth::load_auth_store() {
                 if !store.password_hash.is_empty() {
                     let now = Utc::now().to_rfc3339();
-                    let conn = self.conn.lock().unwrap();
+                    let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = conn.execute(
                         "INSERT OR IGNORE INTO users (username, password_hash, role, created_at)
                          VALUES (?1, ?2, ?3, ?4)",
@@ -228,7 +228,7 @@ impl UserDatabase {
     /// accounts so the stored form is canonical. Accounts that would collide with another
     /// account differing only by case are left untouched (and logged) for an admin to resolve.
     pub(crate) fn normalize_legacy_usernames(&self) {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let rows: Vec<(i64, String)> = match conn
             .prepare("SELECT id, username FROM users")
             .and_then(|mut st| {
@@ -277,7 +277,7 @@ impl UserDatabase {
 
     pub fn authenticate(&self, username: &str, password: &str) -> Result<User, AppError> {
         let (user, password_hash) = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = conn
                 .prepare("SELECT id, username, password_hash, role, created_at FROM users WHERE username = ?1 COLLATE NOCASE ORDER BY (username = ?1) DESC LIMIT 1")
                 .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
@@ -353,7 +353,7 @@ impl UserDatabase {
             .to_string();
 
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         // Usernames are case-insensitive: "Admin" and "admin" are the same account.
         let taken: bool = conn
@@ -399,7 +399,7 @@ impl UserDatabase {
     }
 
     pub fn list_users(&self) -> Result<Vec<User>, AppError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare("SELECT id, username, role, created_at FROM users ORDER BY id ASC")
             .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
@@ -426,7 +426,7 @@ impl UserDatabase {
 
     #[allow(dead_code)]
     pub fn get_user_by_username(&self, username: &str) -> Result<Option<User>, AppError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare("SELECT id, username, role, created_at FROM users WHERE username = ?1 COLLATE NOCASE ORDER BY (username = ?1) DESC LIMIT 1")
             .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
@@ -458,7 +458,7 @@ impl UserDatabase {
 
     #[allow(dead_code)]
     pub fn count_admins(&self) -> Result<usize, AppError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM users WHERE role = 'admin'",
@@ -470,7 +470,7 @@ impl UserDatabase {
     }
 
     pub fn update_role(&self, id: i64, new_role: UserRole) -> Result<(), AppError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         // Check if modifying an admin
         let current_role_str: String = conn
@@ -506,7 +506,7 @@ impl UserDatabase {
 
     pub fn update_password(&self, id: i64, new_password: &str) -> Result<(), AppError> {
         let username: String = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.query_row(
                 "SELECT username FROM users WHERE id = ?1",
                 params![id],
@@ -523,7 +523,7 @@ impl UserDatabase {
             .to_string();
 
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let rows = conn
                 .execute(
                     "UPDATE users SET password_hash = ?1 WHERE id = ?2",
@@ -544,7 +544,7 @@ impl UserDatabase {
 
     pub fn delete_user(&self, id: i64) -> Result<(), AppError> {
         let (username, role_str): (String, String) = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.query_row(
                 "SELECT username, role FROM users WHERE id = ?1",
                 params![id],
@@ -554,7 +554,7 @@ impl UserDatabase {
         };
 
         if role_str == "admin" {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let admin_count: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM users WHERE role = 'admin'",
@@ -571,7 +571,7 @@ impl UserDatabase {
         }
 
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.execute("DELETE FROM users WHERE id = ?1", params![id])
                 .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
         }
@@ -591,7 +591,7 @@ impl UserDatabase {
     ) -> Result<(), AppError> {
         let now_str = Utc::now().to_rfc3339();
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.execute(
                 "INSERT OR REPLACE INTO revoked_tokens (token_hash, jti, username, expires_at, revoked_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -609,7 +609,7 @@ impl UserDatabase {
     pub fn revoke_all_for_user(&self, username: &str) -> Result<(), AppError> {
         let now = Utc::now().timestamp();
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.execute(
                 "INSERT INTO user_token_revocations (username, revoked_before)
                  VALUES (?1, ?2)
@@ -653,7 +653,7 @@ impl UserDatabase {
     pub fn prune_expired_revocations(&self) -> Result<usize, AppError> {
         let now = Utc::now().timestamp();
         let deleted = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             conn.execute(
                 "DELETE FROM revoked_tokens WHERE expires_at <= ?1",
                 params![now],

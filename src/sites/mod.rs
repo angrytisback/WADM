@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod config;
 pub mod container_driver;
 pub mod db;
+pub mod host_driver;
 pub mod registry;
 pub mod templates;
 
@@ -25,6 +26,7 @@ pub const DEFAULT_MEMORY_MB: u32 = 256;
 pub const MIN_CPUS: f32 = 0.1;
 pub const MAX_CPUS: f32 = 8.0;
 pub const DEFAULT_CPUS: f32 = 0.5;
+pub const MAX_ALIASES: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +91,8 @@ impl SiteStatus {
 pub struct Site {
     pub id: String,
     pub domain: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub runtime_kind: RuntimeKind,
     pub nginx_version: String,
     pub php_version: Option<String>,
@@ -106,6 +110,8 @@ pub struct Site {
 #[serde(deny_unknown_fields)]
 pub struct SiteCreateRequest {
     pub domain: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub runtime_kind: RuntimeKind,
     #[serde(default)]
     pub nginx_version: Option<String>,
@@ -121,6 +127,7 @@ pub struct SiteCreateRequest {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidatedSiteCreate {
     pub domain: String,
+    pub aliases: Vec<String>,
     pub runtime_kind: RuntimeKind,
     pub nginx_version: String,
     pub php_version: Option<String>,
@@ -139,6 +146,8 @@ pub struct SiteRuntimeUpdate {
     pub memory_limit_mb: Option<u32>,
     #[serde(default)]
     pub cpus: Option<f32>,
+    #[serde(default)]
+    pub aliases: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +262,28 @@ pub fn normalize_domain(input: &str) -> Result<String, SiteError> {
     Ok(ascii)
 }
 
+fn normalize_aliases(primary: &str, raw: &[String]) -> Result<Vec<String>, SiteError> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in raw {
+        let norm = normalize_domain(item)?;
+        if norm == primary {
+            return Err(SiteError::InvalidDomain(format!(
+                "alias '{norm}' must differ from the primary domain"
+            )));
+        }
+        if seen.insert(norm.clone()) {
+            if out.len() >= MAX_ALIASES {
+                return Err(SiteError::InvalidDomain(format!(
+                    "a site may have at most {MAX_ALIASES} aliases"
+                )));
+            }
+            out.push(norm);
+        }
+    }
+    Ok(out)
+}
+
 fn validate_resources(memory: u32, cpus: f32) -> Result<(), SiteError> {
     if !(MIN_MEMORY_MB..=MAX_MEMORY_MB).contains(&memory) {
         return Err(SiteError::InvalidResources(format!(
@@ -303,6 +334,7 @@ fn validated_versions(
 impl SiteCreateRequest {
     pub fn validate(&self) -> Result<ValidatedSiteCreate, SiteError> {
         let domain = normalize_domain(&self.domain)?;
+        let aliases = normalize_aliases(&domain, &self.aliases)?;
         let (nginx_version, php_version) = validated_versions(
             self.runtime_kind,
             self.nginx_version.as_deref(),
@@ -313,6 +345,7 @@ impl SiteCreateRequest {
         validate_resources(memory_limit_mb, cpus)?;
         Ok(ValidatedSiteCreate {
             domain,
+            aliases,
             runtime_kind: self.runtime_kind,
             nginx_version,
             php_version,
@@ -329,6 +362,7 @@ impl SiteRuntimeUpdate {
             && self.php_version.is_none()
             && self.memory_limit_mb.is_none()
             && self.cpus.is_none()
+            && self.aliases.is_none()
         {
             return Err(SiteError::InvalidRuntime("no changes requested".into()));
         }
@@ -338,11 +372,16 @@ impl SiteRuntimeUpdate {
         let memory_limit_mb = self.memory_limit_mb.unwrap_or(site.memory_limit_mb);
         let cpus = self.cpus.unwrap_or(site.cpus);
         validate_resources(memory_limit_mb, cpus)?;
+        let aliases = match &self.aliases {
+            Some(raw) => normalize_aliases(&site.domain, raw)?,
+            None => site.aliases.clone(),
+        };
         let mut next = site.clone();
         next.nginx_version = nginx_version;
         next.php_version = php_version;
         next.memory_limit_mb = memory_limit_mb;
         next.cpus = cpus;
+        next.aliases = aliases;
         Ok(next)
     }
 }
@@ -466,6 +505,7 @@ mod tests {
     fn req(kind: RuntimeKind) -> SiteCreateRequest {
         SiteCreateRequest {
             domain: "Example.com".into(),
+            aliases: Vec::new(),
             runtime_kind: kind,
             nginx_version: None,
             php_version: None,
@@ -521,6 +561,7 @@ mod tests {
         Site {
             id: new_site_id(),
             domain: "example.com".into(),
+            aliases: Vec::new(),
             runtime_kind: RuntimeKind::PhpNginx,
             nginx_version: "1.26".into(),
             php_version: Some("8.3".into()),
@@ -607,5 +648,66 @@ mod tests {
         }
         assert_eq!(RuntimeKind::parse("x"), None);
         assert_eq!(SiteStatus::parse("x"), None);
+    }
+
+    #[test]
+    fn aliases_are_normalized_deduped_and_bounded() {
+        let mut r = req(RuntimeKind::Static);
+        r.aliases = vec![
+            "WWW.Example.com.".into(),
+            "Shop.Example.com".into(),
+            "www.example.com".into(),
+        ];
+        let v = r.validate().unwrap();
+        assert_eq!(v.aliases, vec!["www.example.com", "shop.example.com"]);
+
+        let mut same = req(RuntimeKind::Static);
+        same.aliases = vec!["EXAMPLE.com.".into()];
+        assert!(matches!(same.validate(), Err(SiteError::InvalidDomain(_))));
+
+        let mut bad = req(RuntimeKind::Static);
+        bad.aliases = vec!["not a domain".into()];
+        assert!(matches!(bad.validate(), Err(SiteError::InvalidDomain(_))));
+
+        let mut max_ok = req(RuntimeKind::Static);
+        max_ok.aliases = (0..MAX_ALIASES)
+            .map(|i| format!("a{i}.example.com"))
+            .collect();
+        assert_eq!(max_ok.validate().unwrap().aliases.len(), MAX_ALIASES);
+
+        let mut too_many = req(RuntimeKind::Static);
+        too_many.aliases = (0..=MAX_ALIASES)
+            .map(|i| format!("a{i}.example.com"))
+            .collect();
+        assert!(matches!(
+            too_many.validate(),
+            Err(SiteError::InvalidDomain(_))
+        ));
+    }
+
+    #[test]
+    fn runtime_update_validates_and_updates_aliases() {
+        let s = site();
+        let upd = SiteRuntimeUpdate {
+            aliases: Some(vec!["WWW.Example.com".into(), "api.example.com".into()]),
+            ..Default::default()
+        };
+        let next = upd.apply_to(&s).unwrap();
+        assert_eq!(next.aliases, vec!["www.example.com", "api.example.com"]);
+
+        let clear = SiteRuntimeUpdate {
+            aliases: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert!(clear.apply_to(&next).unwrap().aliases.is_empty());
+
+        let same_as_primary = SiteRuntimeUpdate {
+            aliases: Some(vec!["Example.COM".into()]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            same_as_primary.apply_to(&s),
+            Err(SiteError::InvalidDomain(_))
+        ));
     }
 }

@@ -19,19 +19,11 @@ interface DashboardProps {
     onNavigate: (tab: string) => void;
 }
 
-const formatUptime = (seconds: number) => {
-    const days = Math.floor(seconds / (3600 * 24));
-    const hours = Math.floor((seconds % (3600 * 24)) / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return `${days}d ${hours}h ${minutes}m`;
-};
-
 const WIDGET_LABELS: Record<string, string> = {
-    'system-load': 'System Load',
+    'system-load': 'System Metrics',
     'docker-containers': 'Docker Containers',
     'package-updates': 'Package Updates',
     'active-services': 'Active Services',
-    'system-health': 'System Health',
     'sites-overview': 'Sites',
 };
 
@@ -58,6 +50,22 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
     const privilegeHint = !canManage ? "Root or Sudo privileges required" : "";
     const [updatingAll, setUpdatingAll] = useState(false);
     const [flushingMem, setFlushingMem] = useState(false);
+    const [temps, setTemps] = useState<{ cpu_temp?: number; gpu_temp?: number } | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        fetch('/api/system')
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (!cancelled && data && typeof data === 'object') {
+                    setTemps({ cpu_temp: data.cpu_temp, gpu_temp: data.gpu_temp });
+                }
+            })
+            .catch(() => { });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const handleQuickFlush = async () => {
         setFlushingMem(true);
@@ -128,7 +136,7 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                             <div style={{ padding: '0.5rem', background: 'rgba(122, 162, 196, 0.12)', borderRadius: '8px', color: 'var(--accent-color)' }}>
                                 <Icons.Activity />
                             </div>
-                            <h3 style={{ fontSize: '1.25rem', margin: 0, fontWeight: 600 }}>System Load</h3>
+                            <h3 style={{ fontSize: '1.25rem', margin: 0, fontWeight: 600 }}>System Metrics</h3>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                             <button
@@ -201,6 +209,26 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                         </div>
                     </div>
 
+                    {(temps?.cpu_temp != null || temps?.gpu_temp != null) && (
+                        <div style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '1.25rem',
+                            justifyContent: 'center',
+                            paddingTop: '0.75rem',
+                            borderTop: '1px solid var(--glass-border)',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                        }}>
+                            {temps.cpu_temp != null && (
+                                <span style={{ color: 'var(--success)' }}>CPU: {temps.cpu_temp.toFixed(1)}°C</span>
+                            )}
+                            {temps.gpu_temp != null && (
+                                <span style={{ color: 'var(--pastel-lavender)' }}>GPU: {temps.gpu_temp.toFixed(0)}°C</span>
+                            )}
+                        </div>
+                    )}
+
                     {stats.gpus.some(g => g.error) && (
                         <div style={{ 
                             fontSize: '0.85rem', color: 'var(--warning)', textAlign: 'center', 
@@ -227,7 +255,6 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     </div>
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Docker Containers</div>
-                        <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>Running Active</div>
                     </div>
                 </div>
         ),
@@ -300,32 +327,10 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     </div>
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Active Services</div>
-                        <div style={{ fontSize: '0.9rem', color: 'var(--success)', marginTop: '0.25rem', fontWeight: 500 }}>System Operational</div>
                     </div>
                 </div>
         ),
         'sites-overview': <SitesOverviewWidget onNavigate={onNavigate} />,
-        'system-health': (
-                <div
-                    className="glass-panel"
-                    onClick={() => canManage ? onNavigate('services') : addToast(privilegeHint, "warning")}
-                    style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center', justifyContent: 'center', opacity: !canManage ? 0.7 : 1 }}
-                    title={privilegeHint}
-                >
-                    <div style={{ padding: '1rem', background: stats.failed_services > 0 ? 'rgba(217, 130, 130, 0.12)' : 'rgba(124, 196, 160, 0.12)', borderRadius: '50%', color: stats.failed_services > 0 ? 'var(--danger)' : 'var(--success)', marginBottom: '0.5rem' }}>
-                        {stats.failed_services > 0 ? <Icons.Alert /> : <Icons.Check />}
-                    </div>
-                    <div style={{ fontSize: '3.5rem', fontWeight: 700, color: stats.failed_services > 0 ? 'var(--danger)' : 'var(--success)', lineHeight: 1 }}>
-                        {stats.failed_services || 0}
-                    </div>
-                    <div style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Critical Errors</div>
-                        <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                            {stats.failed_services > 0 ? 'Attention Needed' : 'No Issues Found'}
-                        </div>
-                    </div>
-                </div>
-        ),
     };
 
     const shownWidgets = widgets.filter((w) => editMode || !w.hidden);
@@ -373,61 +378,6 @@ export default function Dashboard({ stats, onNavigate }: DashboardProps) {
                     </div>
                 </SortableContext>
             </DndContext>
-
-            <div style={{ marginTop: 'auto', paddingTop: '2rem' }}>
-                <DashboardFooter />
-            </div>
-        </div>
-    );
-}
-
-interface SystemFooterInfo {
-    host_name?: string;
-    os_name?: string;
-    os_version?: string;
-    uptime?: number;
-    cpu_temp?: number;
-    gpu_temp?: number;
-}
-
-function DashboardFooter() {
-    const [info, setInfo] = useState<SystemFooterInfo | null>(null);
-
-    useEffect(() => {
-        fetch('/api/system')
-            .then(res => res.json())
-            .then(setInfo)
-            .catch(() => { });
-    }, []);
-
-    if (!info) return null;
-
-    return (
-        <div className="glass-panel" style={{ padding: '1.5rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1.5rem' }}>
-            <div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.2rem' }}>HOSTNAME</div>
-                <div style={{ fontWeight: 600, fontSize: '1.1rem' }}>{info.host_name}</div>
-            </div>
-            <div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.2rem' }}>OS</div>
-                <div style={{ fontWeight: 500 }}>{info.os_name} {info.os_version}</div>
-            </div>
-            <div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.2rem' }}>UPTIME</div>
-                <div style={{ fontWeight: 500 }}>{formatUptime(info.uptime || 0)}</div>
-            </div>
-            <div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.2rem' }}>TEMPERATURES</div>
-                <div style={{ display: 'flex', gap: '1rem', fontWeight: 600 }}>
-                    {info.cpu_temp && (
-                        <div style={{ color: 'var(--success)' }}>CPU: {info.cpu_temp.toFixed(1)}°C</div>
-                    )}
-                    {info.gpu_temp && (
-                        <div style={{ color: 'var(--pastel-lavender)' }}>GPU: {info.gpu_temp.toFixed(0)}°C</div>
-                    )}
-                    {!info.cpu_temp && !info.gpu_temp && <div style={{ color: 'var(--text-secondary)' }}>N/A</div>}
-                </div>
-            </div>
         </div>
     );
 }

@@ -45,8 +45,8 @@ describe('AuthPortal self-registration tab', () => {
 
     await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Create Account' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'System Admin' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'IAM Account' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'WADM System Admin' })).toBeInTheDocument();
   });
 
   it('hides the tab when the status cannot be determined (older server or network error)', async () => {

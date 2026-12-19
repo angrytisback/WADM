@@ -1,8 +1,63 @@
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+const SSL_CERTIFICATES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ssl_certificates (
+    id TEXT PRIMARY KEY,
+    domain TEXT NOT NULL UNIQUE,
+    mode TEXT NOT NULL,
+    email TEXT,
+    cert_path TEXT NOT NULL,
+    key_path TEXT NOT NULL,
+    issuer TEXT,
+    expires_at INTEGER,
+    challenge TEXT NOT NULL DEFAULT 'http-01',
+    auto_renew INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainCertificate {
+    pub id: String,
+    pub domain: String,
+    pub mode: String, // "self_signed", "custom_cert", "lets_encrypt"
+    pub email: Option<String>,
+    pub cert_path: String,
+    pub key_path: String,
+    pub issuer: Option<String>,
+    pub expires_at: Option<i64>,
+    #[serde(default = "default_challenge")]
+    pub challenge: String,
+    #[serde(default = "default_true")]
+    pub auto_renew: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn row_to_domain_cert(row: &Row<'_>) -> Result<DomainCertificate, rusqlite::Error> {
+    let auto_renew_int: i32 = row.get(9)?;
+    Ok(DomainCertificate {
+        id: row.get(0)?,
+        domain: row.get(1)?,
+        mode: row.get(2)?,
+        email: row.get(3)?,
+        cert_path: row.get(4)?,
+        key_path: row.get(5)?,
+        issuer: row.get(6)?,
+        expires_at: row.get(7)?,
+        challenge: row.get(8)?,
+        auto_renew: auto_renew_int != 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SslConfig {
@@ -91,6 +146,7 @@ impl SslDatabase {
              INSERT OR IGNORE INTO ssl_config (id, enabled, mode, auto_renew, force_https, https_port, http_port, updated_at)
              VALUES (1, 0, 'self_signed', 1, 0, 8168, 80, datetime('now'));",
         )?;
+        conn.execute_batch(SSL_CERTIFICATES_SCHEMA)?;
         Self::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -135,13 +191,14 @@ impl SslDatabase {
              INSERT OR IGNORE INTO ssl_config (id, enabled, mode, auto_renew, force_https, https_port, http_port, updated_at)
              VALUES (1, 0, 'self_signed', 1, 0, 8168, 80, datetime('now'));",
         )?;
+        conn.execute_batch(SSL_CERTIFICATES_SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 
     pub fn get_config(&self) -> Result<SslConfig, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT enabled, mode, domain, email, cert_path, key_path, auto_renew, force_https,
                     https_port, http_port, expires_at, issuer, updated_at, challenge
@@ -179,7 +236,7 @@ impl SslDatabase {
 
     pub fn update_certificate(&self, update: &CertMetaUpdate<'_>) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE ssl_config SET
                 mode = ?1,
@@ -211,7 +268,7 @@ impl SslDatabase {
         kind: crate::ssl::AcmeChallengeKind,
     ) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE ssl_config SET challenge = ?1, updated_at = ?2 WHERE id = 1",
             params![kind.as_str(), now],
@@ -221,7 +278,7 @@ impl SslDatabase {
 
     pub fn set_enabled(&self, enabled: bool, force_https: bool) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE ssl_config SET
                 enabled = ?1,
@@ -239,7 +296,7 @@ impl SslDatabase {
 
     pub fn set_auto_renew(&self, auto_renew: bool) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE ssl_config SET
                 auto_renew = ?1,
@@ -248,6 +305,105 @@ impl SslDatabase {
             params![if auto_renew { 1 } else { 0 }, now],
         )?;
         Ok(())
+    }
+
+    pub fn list_certificates(&self) -> Result<Vec<DomainCertificate>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare(
+            "SELECT id, domain, mode, email, cert_path, key_path, issuer, expires_at,
+                    challenge, auto_renew, created_at, updated_at
+             FROM ssl_certificates
+             ORDER BY domain ASC",
+        )?;
+        let rows = stmt
+            .query_map([], row_to_domain_cert)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn get_certificate_by_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<DomainCertificate>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT id, domain, mode, email, cert_path, key_path, issuer, expires_at,
+                    challenge, auto_renew, created_at, updated_at
+             FROM ssl_certificates WHERE id = ?1",
+            params![id],
+            row_to_domain_cert,
+        )
+        .optional()
+    }
+
+    pub fn get_certificate_by_domain(
+        &self,
+        domain: &str,
+    ) -> Result<Option<DomainCertificate>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT id, domain, mode, email, cert_path, key_path, issuer, expires_at,
+                    challenge, auto_renew, created_at, updated_at
+             FROM ssl_certificates WHERE lower(domain) = lower(?1)",
+            params![domain],
+            row_to_domain_cert,
+        )
+        .optional()
+    }
+
+    pub fn upsert_certificate(&self, cert: &DomainCertificate) -> Result<(), rusqlite::Error> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO ssl_certificates (
+                id, domain, mode, email, cert_path, key_path, issuer, expires_at,
+                challenge, auto_renew, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(domain) DO UPDATE SET
+                mode = excluded.mode,
+                email = excluded.email,
+                cert_path = excluded.cert_path,
+                key_path = excluded.key_path,
+                issuer = excluded.issuer,
+                expires_at = excluded.expires_at,
+                challenge = excluded.challenge,
+                auto_renew = excluded.auto_renew,
+                updated_at = excluded.updated_at",
+            params![
+                cert.id,
+                cert.domain,
+                cert.mode,
+                cert.email,
+                cert.cert_path,
+                cert.key_path,
+                cert.issuer,
+                cert.expires_at,
+                cert.challenge,
+                if cert.auto_renew { 1 } else { 0 },
+                cert.created_at,
+                cert.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_certificate(
+        &self,
+        id: &str,
+    ) -> Result<Option<DomainCertificate>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = conn
+            .query_row(
+                "SELECT id, domain, mode, email, cert_path, key_path, issuer, expires_at,
+                        challenge, auto_renew, created_at, updated_at
+                 FROM ssl_certificates WHERE id = ?1",
+                params![id],
+                row_to_domain_cert,
+            )
+            .optional()?;
+        if existing.is_some() {
+            conn.execute("DELETE FROM ssl_certificates WHERE id = ?1", params![id])?;
+        }
+        Ok(existing)
     }
 }
 

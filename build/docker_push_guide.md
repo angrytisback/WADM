@@ -15,7 +15,7 @@ docker build -t wadm:latest .
 The multi-stage build will:
 1. Compile the React 19 frontend into static assets (`web/dist`).
 2. Compile the Rust backend in release mode, embedding the frontend assets directly into the binary via `rust-embed`.
-3. Package the statically-compiled binary into an Alpine Linux runtime container with non-root user `wadm`.
+3. Package the statically-compiled binary into a Debian bookworm-slim runtime container with non-root user `wadm`.
 
 ---
 
@@ -31,7 +31,7 @@ docker buildx create --use --name wadm-builder
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t <your_dockerhub_username>/wadm:latest \
-  -t <your_dockerhub_username>/wadm:0.96.0 \
+  -t <your_dockerhub_username>/wadm:0.99.0 \
   --push .
 ```
 
@@ -45,7 +45,7 @@ echo $CR_PAT | docker login ghcr.io -u <your_github_username> --password-stdin
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t ghcr.io/<your_github_username>/wadm:latest \
-  -t ghcr.io/<your_github_username>/wadm:0.96.0 \
+  -t ghcr.io/<your_github_username>/wadm:0.99.0 \
   --push .
 ```
 

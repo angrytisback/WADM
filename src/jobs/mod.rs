@@ -94,6 +94,7 @@ pub enum JobTaskPayload {
         challenge: crate::ssl::AcmeChallengeKind,
         /// Needed for DNS-01 only.
         dns: Option<Arc<crate::dns::service::DnsService>>,
+        per_domain: bool,
     },
     PluginInstall {
         plugin_id: String,
@@ -193,7 +194,7 @@ impl JobDatabase {
 
     pub fn create_job(&self, id: &str, job_type: &str) -> Result<Job, rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO jobs (id, job_type, status, progress, logs, error_message, created_at, updated_at)
              VALUES (?1, ?2, 'pending', 0, '', NULL, ?3, ?3)",
@@ -220,7 +221,7 @@ impl JobDatabase {
         error_message: Option<&str>,
     ) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE jobs SET status = ?1, progress = ?2, error_message = ?3, updated_at = ?4 WHERE id = ?5",
             params![status, progress, error_message, now, id],
@@ -230,7 +231,7 @@ impl JobDatabase {
 
     pub fn append_log(&self, id: &str, line: &str) -> Result<(), rusqlite::Error> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE jobs SET logs = logs || ?1 || char(10), updated_at = ?2 WHERE id = ?3",
             params![line, now, id],
@@ -239,7 +240,7 @@ impl JobDatabase {
     }
 
     pub fn get_job(&self, id: &str) -> Result<Option<Job>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, job_type, status, progress, logs, error_message, created_at, updated_at
              FROM jobs WHERE id = ?1",
@@ -263,7 +264,7 @@ impl JobDatabase {
     }
 
     pub fn list_jobs(&self, limit: usize) -> Result<Vec<JobSummary>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, job_type, status, progress, error_message, created_at, updated_at
              FROM jobs ORDER BY created_at DESC LIMIT ?1",
@@ -293,6 +294,7 @@ pub struct JobManager {
     db: Arc<JobDatabase>,
     task_tx: mpsc::Sender<JobTask>,
     broadcasters: Arc<Mutex<HashMap<String, broadcast::Sender<JobLogEvent>>>>,
+    sni_resolver: Arc<std::sync::OnceLock<Arc<crate::ssl::tls::SniCertResolver>>>,
 }
 
 impl JobManager {
@@ -303,11 +305,13 @@ impl JobManager {
     ) -> Arc<Self> {
         let (task_tx, task_rx) = mpsc::channel::<JobTask>(64);
         let broadcasters = Arc::new(Mutex::new(HashMap::new()));
+        let sni_resolver = Arc::new(std::sync::OnceLock::new());
 
         let manager = Arc::new(Self {
             db: db.clone(),
             task_tx,
             broadcasters: broadcasters.clone(),
+            sni_resolver: sni_resolver.clone(),
         });
 
         // Spawn Tokio worker daemon with SSL context
@@ -317,6 +321,7 @@ impl JobManager {
             broadcasters,
             Some(challenge_store),
             Some(ssl_db),
+            sni_resolver,
         );
 
         manager
@@ -326,24 +331,30 @@ impl JobManager {
     pub fn new(db: Arc<JobDatabase>) -> Arc<Self> {
         let (task_tx, task_rx) = mpsc::channel::<JobTask>(64);
         let broadcasters = Arc::new(Mutex::new(HashMap::new()));
+        let sni_resolver = Arc::new(std::sync::OnceLock::new());
 
         let manager = Arc::new(Self {
             db: db.clone(),
             task_tx,
             broadcasters: broadcasters.clone(),
+            sni_resolver: sni_resolver.clone(),
         });
 
         // Spawn Tokio worker daemon
-        Self::start_worker(task_rx, db, broadcasters, None, None);
+        Self::start_worker(task_rx, db, broadcasters, None, None, sni_resolver);
 
         manager
+    }
+
+    pub fn attach_sni_resolver(&self, resolver: Arc<crate::ssl::tls::SniCertResolver>) {
+        let _ = self.sni_resolver.set(resolver);
     }
 
     fn get_or_create_broadcaster(
         broadcasters: &Arc<Mutex<HashMap<String, broadcast::Sender<JobLogEvent>>>>,
         job_id: &str,
     ) -> broadcast::Sender<JobLogEvent> {
-        let mut map = broadcasters.lock().unwrap();
+        let mut map = broadcasters.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = map.get(job_id) {
             tx.clone()
         } else {
@@ -359,6 +370,7 @@ impl JobManager {
         broadcasters: Arc<Mutex<HashMap<String, broadcast::Sender<JobLogEvent>>>>,
         challenge_store: Option<crate::ssl::AcmeChallengeStore>,
         ssl_db: Option<Arc<crate::ssl::SslDatabase>>,
+        sni_resolver: Arc<std::sync::OnceLock<Arc<crate::ssl::tls::SniCertResolver>>>,
     ) {
         tokio::spawn(async move {
             log::info!("JobManager worker engine started and ready to process jobs.");
@@ -476,11 +488,21 @@ impl JobManager {
                         email,
                         challenge,
                         dns,
+                        per_domain,
                     } => {
                         if let (Some(cs), Some(s_db)) = (challenge_store.as_ref(), ssl_db.as_ref())
                         {
                             Self::execute_acme_issue(
-                                &job_id, &domain, &email, challenge, dns, cs, s_db, &db_clone,
+                                &job_id,
+                                &domain,
+                                &email,
+                                challenge,
+                                dns,
+                                per_domain,
+                                cs,
+                                s_db,
+                                &sni_resolver,
+                                &db_clone,
                                 &tx_log,
                             )
                             .await
@@ -1001,8 +1023,10 @@ impl JobManager {
         email: &str,
         challenge: crate::ssl::AcmeChallengeKind,
         dns: Option<Arc<crate::dns::service::DnsService>>,
+        per_domain: bool,
         challenge_store: &crate::ssl::AcmeChallengeStore,
         ssl_db: &Arc<crate::ssl::SslDatabase>,
+        sni_resolver: &Arc<std::sync::OnceLock<Arc<crate::ssl::tls::SniCertResolver>>>,
         db: &Arc<JobDatabase>,
         tx_log: &broadcast::Sender<JobLogEvent>,
     ) -> Result<String, String> {
@@ -1039,6 +1063,63 @@ impl JobManager {
             _ => None,
         };
 
+        if per_domain {
+            let normalized = crate::ssl::normalize_domain(domain);
+            let (cert_path, key_path) = crate::ssl::get_domain_cert_paths(&normalized)?;
+            let res = crate::ssl::acme::issue_letsencrypt_certificate_to_paths(
+                &normalized,
+                email,
+                challenge,
+                challenge_store,
+                dns_context.as_ref(),
+                cert_path,
+                key_path,
+                progress_cb,
+            )
+            .await?;
+
+            let cert_str = res.cert_path.to_string_lossy().to_string();
+            let key_str = res.key_path.to_string_lossy().to_string();
+            let now = Utc::now().to_rfc3339();
+            let existing = ssl_db.get_certificate_by_domain(&normalized).ok().flatten();
+            let record = crate::ssl::DomainCertificate {
+                id: existing
+                    .as_ref()
+                    .map(|c| c.id.clone())
+                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                domain: normalized.clone(),
+                mode: "lets_encrypt".to_string(),
+                email: Some(email.trim().to_string()),
+                cert_path: cert_str,
+                key_path: key_str,
+                issuer: Some("Let's Encrypt".to_string()),
+                expires_at: Some(res.expires_at),
+                challenge: challenge.as_str().to_string(),
+                auto_renew: true,
+                created_at: existing
+                    .as_ref()
+                    .map(|c| c.created_at.clone())
+                    .unwrap_or_else(|| now.clone()),
+                updated_at: now,
+            };
+
+            ssl_db
+                .upsert_certificate(&record)
+                .map_err(|e| format!("Failed to save domain certificate: {}", e))?;
+
+            if let Some(resolver) = sni_resolver.get() {
+                let (default_cert, default_key) = crate::ssl::get_cert_paths();
+                if let Err(e) = resolver.reload_from_db(ssl_db, &default_cert, &default_key) {
+                    log::warn!("Failed to reload SNI certificate resolver: {}", e);
+                }
+            }
+
+            return Ok(format!(
+                "Let's Encrypt certificate for {} successfully issued and loaded via SNI.",
+                normalized
+            ));
+        }
+
         let res = crate::ssl::acme::issue_letsencrypt_certificate(
             domain,
             email,
@@ -1067,6 +1148,13 @@ impl JobManager {
         ssl_db
             .set_challenge(challenge)
             .map_err(|e| format!("Failed to update SSL database: {}", e))?;
+
+        if let Some(resolver) = sni_resolver.get() {
+            let (default_cert, default_key) = crate::ssl::get_cert_paths();
+            if let Err(e) = resolver.reload_from_db(ssl_db, &default_cert, &default_key) {
+                log::warn!("Failed to reload SNI certificate resolver: {}", e);
+            }
+        }
 
         // Same policy as the custom/self-signed paths: issuing a certificate never
         // flips the panel to HTTPS on its own (that would lock out clients that

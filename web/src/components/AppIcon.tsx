@@ -15,18 +15,20 @@ function hueFor(name: string): number {
 }
 
 /**
- * App icon that only loads same-origin images. The panel's CSP (`img-src 'self'`) blocks
- * third-party hosts, so remote icon URLs render a lettered avatar instead of a broken image.
+ * App icon that loads same-origin or HTTPS images (aligned with CSP `img-src 'self' https: data: blob:`),
+ * falling back to a deterministic lettered avatar if the image fails to load.
  */
 export default function AppIcon({ icon, name, size, style }: AppIconProps) {
   const [failed, setFailed] = useState(false);
-  const local = !!icon && icon.startsWith('/') && !icon.startsWith('//');
+  const isLocal = !!icon && icon.startsWith('/') && !icon.startsWith('//');
+  const isHttps = !!icon && icon.startsWith('https://');
 
-  if (local && !failed) {
+  if ((isLocal || isHttps) && !failed) {
     return (
       <img
         src={icon}
         alt={name}
+        loading="lazy"
         onError={() => setFailed(true)}
         style={{ width: size, height: size, objectFit: 'contain', ...style }}
       />

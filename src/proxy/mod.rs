@@ -20,7 +20,7 @@ pub struct Asset;
 /// scripts are restricted to same-origin bundles.
 pub const PANEL_CSP: &str =
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; \
+img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; \
 object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 pub fn serve_embedded_asset(path: &str) -> HttpResponse {
@@ -38,7 +38,12 @@ pub fn serve_embedded_asset(path: &str) -> HttpResponse {
         if target.starts_with("assets/") {
             resp.insert_header(("Cache-Control", "public, max-age=31536000, immutable"));
         } else if target == "index.html" {
-            resp.insert_header(("Cache-Control", "no-cache, must-revalidate"));
+            resp.insert_header((
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            ));
+            resp.insert_header(("Pragma", "no-cache"));
+            resp.insert_header(("Expires", "0"));
             resp.insert_header(("Content-Security-Policy", PANEL_CSP));
         }
         resp.body(file.data.into_owned())
@@ -46,7 +51,12 @@ pub fn serve_embedded_asset(path: &str) -> HttpResponse {
         // SPA Fallback for client-side HTML5 history navigation
         HttpResponse::Ok()
             .content_type("text/html; charset=utf-8")
-            .insert_header(("Cache-Control", "no-cache, must-revalidate"))
+            .insert_header((
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            ))
+            .insert_header(("Pragma", "no-cache"))
+            .insert_header(("Expires", "0"))
             .insert_header(("Content-Security-Policy", PANEL_CSP))
             .body(index.data.into_owned())
     } else {

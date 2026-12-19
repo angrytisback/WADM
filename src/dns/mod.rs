@@ -1,9 +1,10 @@
 //! Provider-independent DNS management: record types, a pure planner and the
-//! `DnsProvider` abstraction that concrete providers (Cloudflare) implement.
+//! `DnsProvider` abstraction that concrete providers (Cloudflare, Hetzner) implement.
 
 pub mod cloudflare;
 pub mod credentials;
 pub mod db;
+pub mod hetzner;
 pub mod planner;
 pub mod plans;
 pub mod service;

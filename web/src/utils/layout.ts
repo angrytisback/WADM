@@ -44,14 +44,13 @@ export const PROTECTED_NAV_IDS: readonly string[] = ['dashboard', 'settings'];
  * are intentionally not part of this registry and always render after the extensions group.
  */
 export const DEFAULT_NAV_GROUPS: readonly NavGroupDefault[] = [
-  { id: 'main', label: 'MAIN', items: ['dashboard', 'cluster', 'usage', 'gpu', 'info'] },
+  { id: 'main', label: 'MAIN', items: ['dashboard', 'health-check', 'cluster', 'usage', 'gpu', 'info'] },
   {
     id: 'resources',
     label: 'RESOURCES',
-    items: ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'sites', 'appstore', 'files'],
+    items: ['management', 'packages', 'services', 'firewall', 'docker', 'database', 'sites', 'proxy', 'appstore', 'files'],
   },
   { id: 'tools', label: 'TOOLS', items: ['terminal', 'logs', 'audit', 'users', 'dns', 'ssl', 'settings'] },
-  { id: 'korgan', label: 'KORGAN IAM', items: ['iam-overview', 'korgan-users'] },
   { id: 'account', label: 'ACCOUNT', items: ['account-security'] },
   { id: 'extensions', label: 'EXTENSIONS', items: ['plugins'] },
 ];
@@ -61,7 +60,6 @@ export const DEFAULT_WIDGET_IDS: readonly string[] = [
   'docker-containers',
   'package-updates',
   'active-services',
-  'system-health',
   'sites-overview',
 ];
 

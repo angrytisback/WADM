@@ -42,7 +42,7 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
         };
     }, []);
 
-    const [activeTab, setActiveTab] = useState<PortalTab>('korgan_login');
+    const [activeTab, setActiveTab] = useState<PortalTab>('wadm_admin');
     const [subview, setSubview] = useState<KorganSubview>('login');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<unknown>(null);
@@ -211,7 +211,27 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
             }}
         >
             <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '2.25rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem', marginBottom: '1.5rem' }}>
+                    <div style={{
+                        width: '44px', height: '44px', borderRadius: '10px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        overflow: 'hidden', border: '1px solid var(--glass-border)',
+                        padding: '4px', background: 'var(--surface-2)',
+                    }}>
+                        <img src="/logo.png" alt="WADM" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                    </div>
+                    <h2 style={{ margin: 0, textAlign: 'center', fontSize: '1.5rem', fontWeight: 700 }}>Sign in to WADM</h2>
+                </div>
+
                 <div className="auth-tabs" aria-label="Authentication mode">
+                    <button
+                        type="button"
+                        aria-pressed={activeTab === 'wadm_admin'}
+                        className={`auth-tab ${activeTab === 'wadm_admin' ? 'active' : ''}`}
+                        onClick={() => switchTab('wadm_admin')}
+                    >
+                        System Admin
+                    </button>
                     <button
                         type="button"
                         aria-pressed={activeTab === 'korgan_login'}
@@ -230,21 +250,12 @@ export default function AuthPortal({ wadmLoginForm }: AuthPortalProps) {
                             Create Account
                         </button>
                     )}
-                    <button
-                        type="button"
-                        aria-pressed={activeTab === 'wadm_admin'}
-                        className={`auth-tab ${activeTab === 'wadm_admin' ? 'active' : ''}`}
-                        onClick={() => switchTab('wadm_admin')}
-                    >
-                        WADM System Admin
-                    </button>
                 </div>
 
                 {activeTab === 'wadm_admin' && wadmLoginForm}
 
                 {activeTab === 'korgan_login' && effectiveSubview === 'login' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                        <h2 style={{ textAlign: 'center', fontSize: '1.55rem' }}>Sign In to Korgan IAM</h2>
 
                         {infoMessage && (
                             <div

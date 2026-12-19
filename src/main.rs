@@ -130,8 +130,17 @@ async fn main() -> std::io::Result<()> {
     let challenge_store = ssl::create_challenge_store();
     let challenge_store_data = web::Data::new(challenge_store.clone());
 
+    let (cert_path, key_path) = ssl::get_cert_paths();
+    let sni_resolver = std::sync::Arc::new(ssl::tls::SniCertResolver::new());
+    match sni_resolver.reload_from_db(&ssl_db, &cert_path, &key_path) {
+        Ok(count) => log::info!("Loaded {count} domain TLS certificate(s) into SNI resolver"),
+        Err(e) => log::warn!("Failed to initialize SNI certificate resolver: {e}"),
+    }
+    let sni_resolver_data = web::Data::new(sni_resolver.clone());
+
     let job_manager =
         jobs::JobManager::new_with_ssl(job_db, challenge_store.clone(), ssl_db.clone());
+    job_manager.attach_sni_resolver(sni_resolver.clone());
     let job_manager_data = web::Data::new(job_manager.clone());
 
     // Start auto-renewal daemon
@@ -173,16 +182,40 @@ async fn main() -> std::io::Result<()> {
     if let Err(e) = std::fs::create_dir_all(&sites_root) {
         log::warn!("Could not create sites directory {:?}: {}", sites_root, e);
     }
-    let sites_state = api::sites::SitesState::new(
-        sites_db.clone(),
-        proxy_db.clone(),
+    let sites_driver_mode = sites::host_driver::SitesDriverMode::from_env();
+    let container_driver: std::sync::Arc<dyn sites::SiteRuntimeDriver> =
         std::sync::Arc::new(sites::container_driver::ContainerSiteDriver::new(
             sites_root.clone(),
-            sites_db,
+            sites_db.clone(),
             proxy_db.clone(),
-        )),
-    )
-    .with_sites_root(sites_root);
+        ));
+    let host_driver: std::sync::Arc<dyn sites::SiteRuntimeDriver> =
+        std::sync::Arc::new(sites::host_driver::HostFpmSiteDriver::new(
+            sites_root.clone(),
+            sites_db.clone(),
+            proxy_db.clone(),
+        ));
+    let selected_driver: std::sync::Arc<dyn sites::SiteRuntimeDriver> = match sites_driver_mode {
+        sites::host_driver::SitesDriverMode::Container => {
+            log::info!("Sites runtime driver: container (WADM_SITES_DRIVER=container)");
+            container_driver
+        }
+        sites::host_driver::SitesDriverMode::Host => {
+            log::info!(
+                "Sites runtime driver: host-native nginx + php-fpm (WADM_SITES_DRIVER=host)"
+            );
+            host_driver
+        }
+        sites::host_driver::SitesDriverMode::Auto => {
+            log::info!("Sites runtime driver: auto (container with host-native fallback)");
+            std::sync::Arc::new(sites::host_driver::AutoSiteDriver::new(
+                container_driver,
+                host_driver,
+            ))
+        }
+    };
+    let sites_state = api::sites::SitesState::new(sites_db, proxy_db.clone(), selected_driver)
+        .with_sites_root(sites_root);
     let recovered = sites_state.recover_interrupted();
     if recovered > 0 {
         log::warn!("Marked {recovered} interrupted site operation(s) as failed");
@@ -241,6 +274,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(cluster_db_data.clone())
             .app_data(cluster_manager_data.clone())
             .app_data(ssl_db_data.clone())
+            .app_data(sni_resolver_data.clone())
             .app_data(dns_service_data.clone())
             .app_data(challenge_store_data.clone())
             .app_data(proxy_db_data.clone())
@@ -286,11 +320,10 @@ async fn main() -> std::io::Result<()> {
     });
 
     let ssl_config = ssl_db.get_config().unwrap_or_default();
-    let (cert_path, key_path) = ssl::get_cert_paths();
     let ssl_active = ssl_config.enabled && cert_path.exists() && key_path.exists();
 
     let server_res = if ssl_active {
-        match ssl::tls::build_server_config(&cert_path, &key_path) {
+        match ssl::tls::build_sni_server_config(sni_resolver.clone()) {
             Ok(tls_config) => {
                 log::info!(
                     "TLS enabled: Starting HTTPS server on port {}",

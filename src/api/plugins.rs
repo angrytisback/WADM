@@ -240,6 +240,12 @@ pub async fn install_store_plugin(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Plugin '{}' not found in store catalog", id)))?;
 
+    if item.downloads.is_empty() {
+        return Err(AppError::NotFound(
+            "No downloadable release binary is published for this plugin in the current catalog; configure WADM_PLUGIN_CATALOG_URL or refresh the remote catalog.".to_string(),
+        ));
+    }
+
     let target_triple = installer::get_target_triple();
     let asset = item
         .downloads
@@ -251,6 +257,16 @@ pub async fn install_store_plugin(
                 target_triple
             ))
         })?;
+
+    if asset.sha256.trim().is_empty()
+        || asset
+            .sha256
+            .eq_ignore_ascii_case(crate::plugins::store::EMPTY_FILE_SHA256)
+    {
+        return Err(AppError::InvalidInput(
+            "Plugin catalog entry has a missing or placeholder SHA-256 digest".to_string(),
+        ));
+    }
 
     let payload = JobTaskPayload::PluginInstall {
         plugin_id: id.clone(),
@@ -295,6 +311,12 @@ pub async fn update_store_plugin(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Plugin '{}' not found in store catalog", id)))?;
 
+    if item.downloads.is_empty() {
+        return Err(AppError::NotFound(
+            "No downloadable release binary is published for this plugin in the current catalog; configure WADM_PLUGIN_CATALOG_URL or refresh the remote catalog.".to_string(),
+        ));
+    }
+
     let target_triple = installer::get_target_triple();
     let asset = item
         .downloads
@@ -306,6 +328,16 @@ pub async fn update_store_plugin(
                 target_triple
             ))
         })?;
+
+    if asset.sha256.trim().is_empty()
+        || asset
+            .sha256
+            .eq_ignore_ascii_case(crate::plugins::store::EMPTY_FILE_SHA256)
+    {
+        return Err(AppError::InvalidInput(
+            "Plugin catalog entry has a missing or placeholder SHA-256 digest".to_string(),
+        ));
+    }
 
     let payload = JobTaskPayload::PluginInstall {
         plugin_id: id.clone(),

@@ -6,7 +6,7 @@ pub mod renewal;
 pub mod tls;
 
 #[allow(unused_imports)]
-pub use db::{CertMetaUpdate, SslConfig, SslDatabase};
+pub use db::{CertMetaUpdate, DomainCertificate, SslConfig, SslDatabase};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -80,6 +80,80 @@ pub fn get_cert_paths() -> (PathBuf, PathBuf) {
         certs_dir.join("fullchain.pem"),
         certs_dir.join("privkey.pem"),
     )
+}
+
+/// Normalizes a DNS hostname or wildcard pattern (trimmed, no trailing dot, lowercased).
+pub fn normalize_domain(domain: &str) -> String {
+    domain.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// Returns true when `pattern` (exact hostname or single-label wildcard `*.example.com`)
+/// covers `hostname`. Both values are normalized before comparison.
+pub fn domain_matches_pattern(pattern: &str, hostname: &str) -> bool {
+    let cert = normalize_domain(pattern);
+    let target = normalize_domain(hostname);
+    if cert.is_empty() || target.is_empty() {
+        return false;
+    }
+    if cert == target {
+        return true;
+    }
+    if let Some(parent) = cert.strip_prefix("*.") {
+        if !parent.is_empty() {
+            if let Some(prefix) = target.strip_suffix(parent) {
+                if let Some(label) = prefix.strip_suffix('.') {
+                    return !label.is_empty() && !label.contains('.');
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Computes and prepares safe per-domain certificate file paths under
+/// `<certs_dir>/domains/<safe_slug>/{fullchain.pem,privkey.pem}`.
+pub fn get_domain_cert_paths(domain: &str) -> Result<(PathBuf, PathBuf), String> {
+    let normalized = normalize_domain(domain);
+    if normalized.is_empty()
+        || normalized.contains("..")
+        || normalized.contains('/')
+        || normalized.contains('\\')
+        || normalized.contains('\0')
+        || !is_valid_hostname_or_ip(&normalized, true)
+    {
+        return Err(format!("Invalid domain for certificate path: '{}'", domain));
+    }
+
+    let replaced = match normalized.strip_prefix("*.") {
+        Some(rest) => format!("_wildcard.{rest}"),
+        None => normalized,
+    };
+
+    let slug: String = replaced
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+
+    if slug.is_empty() || slug == "." || slug == ".." || slug.contains("..") {
+        return Err(format!(
+            "Domain '{}' produced an unsafe certificate directory name",
+            domain
+        ));
+    }
+
+    let domains_root = get_certs_dir().join("domains");
+    let dir = domains_root.join(&slug);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create certificate directory {:?}: {}", dir, e))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&domains_root, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+
+    Ok((dir.join("fullchain.pem"), dir.join("privkey.pem")))
 }
 
 /// True for an IP literal or an RFC 1123 hostname (labels of letters, digits and inner

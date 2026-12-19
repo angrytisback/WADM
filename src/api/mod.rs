@@ -108,6 +108,14 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.service(web::resource("/files/write").route(web::post().to(files::write_file)));
     cfg.service(web::resource("/files/create").route(web::post().to(files::create_item)));
     cfg.service(web::resource("/files/delete").route(web::delete().to(files::delete_item)));
+    cfg.service(web::resource("/files/trash").route(web::get().to(files::list_trash)));
+    cfg.service(
+        web::resource("/files/trash/restore").route(web::post().to(files::restore_trash_item)),
+    );
+    cfg.service(
+        web::resource("/files/trash/delete").route(web::delete().to(files::delete_trash_item)),
+    );
+    cfg.service(web::resource("/files/trash/empty").route(web::delete().to(files::empty_trash)));
     cfg.service(web::resource("/files/download").route(web::get().to(files::download_file)));
     cfg.service(web::resource("/files/upload").route(web::post().to(files::upload_file)));
 
@@ -262,9 +270,9 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.service(web::resource("/users/{id}").route(web::delete().to(users::delete_user)));
     cfg.service(web::resource("/dns/providers").route(web::get().to(dns::list_providers)));
     cfg.service(
-        web::resource("/dns/providers/cloudflare")
-            .route(web::put().to(dns::connect_cloudflare))
-            .route(web::delete().to(dns::disconnect_cloudflare)),
+        web::resource("/dns/providers/{provider}")
+            .route(web::put().to(dns::connect_provider))
+            .route(web::delete().to(dns::disconnect_provider)),
     );
     cfg.service(web::resource("/dns/plans").route(web::post().to(dns::create_plan)));
     cfg.service(web::resource("/dns/plans/{id}").route(web::get().to(dns::get_plan)));
@@ -282,6 +290,15 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::resource("/ssl/letsencrypt").route(web::post().to(ssl::request_letsencrypt_cert)),
     );
     cfg.service(web::resource("/ssl/toggle").route(web::post().to(ssl::toggle_ssl)));
+    cfg.service(
+        web::resource("/ssl/certificates")
+            .route(web::get().to(ssl::list_domain_certificates))
+            .route(web::post().to(ssl::upsert_domain_certificate)),
+    );
+    cfg.service(
+        web::resource("/ssl/certificates/{id}")
+            .route(web::delete().to(ssl::delete_domain_certificate)),
+    );
 
     // Reverse Proxy management endpoints
     cfg.service(

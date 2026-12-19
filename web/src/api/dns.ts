@@ -54,15 +54,25 @@ export function getProviders(): Promise<DnsProviderStatus[]> {
     return request<DnsProviderStatus[]>('/api/dns/providers');
 }
 
-export function connectCloudflare(token: string): Promise<{ zones: DnsZone[] }> {
-    return request<{ zones: DnsZone[] }>('/api/dns/providers/cloudflare', {
+export function connectProvider(provider: string, token: string): Promise<{ zones: DnsZone[] }> {
+    return request<{ zones: DnsZone[] }>(`/api/dns/providers/${encodeURIComponent(provider)}`, {
         method: 'PUT',
         body: JSON.stringify({ token }),
     });
 }
 
+export function disconnectProvider(provider: string): Promise<{ status: string }> {
+    return request<{ status: string }>(`/api/dns/providers/${encodeURIComponent(provider)}`, {
+        method: 'DELETE',
+    });
+}
+
+export function connectCloudflare(token: string): Promise<{ zones: DnsZone[] }> {
+    return connectProvider('cloudflare', token);
+}
+
 export function disconnectCloudflare(): Promise<{ status: string }> {
-    return request<{ status: string }>('/api/dns/providers/cloudflare', { method: 'DELETE' });
+    return disconnectProvider('cloudflare');
 }
 
 export function getZones(): Promise<DnsZone[]> {

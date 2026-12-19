@@ -28,7 +28,7 @@ describe('resolveNavGroups', () => {
   it('returns the default registry for an empty layout', () => {
     const groups = resolveNavGroups(emptyLayout());
     expect(groups.map((g) => g.id)).toEqual(DEFAULT_NAV_GROUPS.map((g) => g.id));
-    expect(ids(group(groups, 'main'))).toEqual(['dashboard', 'cluster', 'usage', 'gpu', 'info']);
+    expect(ids(group(groups, 'main'))).toEqual(['dashboard', 'health-check', 'cluster', 'usage', 'gpu', 'info']);
   });
 
   it('appends registry entries that are missing from a saved layout', () => {
@@ -39,7 +39,7 @@ describe('resolveNavGroups', () => {
     };
     const main = group(resolveNavGroups(saved), 'main');
     // Saved order first, then entries added by a newer release.
-    expect(ids(main)).toEqual(['info', 'dashboard', 'cluster', 'usage', 'gpu']);
+    expect(ids(main)).toEqual(['info', 'dashboard', 'health-check', 'cluster', 'usage', 'gpu']);
   });
 
   it('drops unknown ids and groups from a stale layout', () => {
@@ -101,7 +101,7 @@ describe('protected entries', () => {
 describe('moveNavItem', () => {
   it('moves within a group', () => {
     const next = moveNavItem(emptyLayout(), 'info', 'main', 0);
-    expect(ids(group(resolveNavGroups(next), 'main'))).toEqual(['info', 'dashboard', 'cluster', 'usage', 'gpu']);
+    expect(ids(group(resolveNavGroups(next), 'main'))).toEqual(['info', 'dashboard', 'health-check', 'cluster', 'usage', 'gpu']);
   });
 
   it('moves across groups and clamps the index', () => {
@@ -135,8 +135,8 @@ describe('dashboard widgets', () => {
   });
 
   it('moves and hides widgets', () => {
-    const moved = moveWidget(emptyLayout(), 'system-health', 0);
-    expect(resolveWidgets(moved)[0].id).toBe('system-health');
+    const moved = moveWidget(emptyLayout(), 'sites-overview', 0);
+    expect(resolveWidgets(moved)[0].id).toBe('sites-overview');
     const hidden = toggleHideWidget(moved, 'system-load');
     expect(resolveWidgets(hidden).find((w) => w.id === 'system-load')?.hidden).toBe(true);
     expect(toggleHideWidget(hidden, 'system-load').hidden_widget_ids).toEqual([]);
@@ -165,15 +165,15 @@ describe('resolveNavDrop', () => {
   it('maps a drop on another entry to that entry index in its group', () => {
     const groups = resolveNavGroups(emptyLayout());
     expect(resolveNavDrop(groups, 'info', 'dashboard')).toEqual({ id: 'info', toGroupId: 'main', toIndex: 0 });
-    expect(resolveNavDrop(groups, 'logs', 'usage')).toEqual({ id: 'logs', toGroupId: 'main', toIndex: 2 });
+    expect(resolveNavDrop(groups, 'logs', 'usage')).toEqual({ id: 'logs', toGroupId: 'main', toIndex: 3 });
   });
 
   it('appends when dropped on a group container', () => {
     const groups = resolveNavGroups(emptyLayout());
-    expect(resolveNavDrop(groups, 'logs', groupDropId('korgan'))).toEqual({
+    expect(resolveNavDrop(groups, 'logs', groupDropId('account'))).toEqual({
       id: 'logs',
-      toGroupId: 'korgan',
-      toIndex: 2,
+      toGroupId: 'account',
+      toIndex: 1,
     });
   });
 

@@ -21,10 +21,12 @@ use wadm::audit::AuditLogger;
 use wadm::auth::UserRole;
 use wadm::jobs::{JobDatabase, JobManager};
 use wadm::middleware::Auth;
-use wadm::proxy::ProxyDatabase;
+use wadm::proxy::{ProxyDatabase, ProxyRoute};
 use wadm::sites::{
     LogFn, LogKind, Site, SiteConfig, SiteError, SiteRuntimeDriver, SiteStatus, SitesDatabase,
+    MAX_ALIASES,
 };
+use wadm::ssl::{CertMetaUpdate, SslDatabase};
 
 fn mint(username: &str, role: UserRole) -> String {
     let now = Utc::now().timestamp();
@@ -150,6 +152,7 @@ struct Harness {
     jobs: Arc<JobManager>,
     state: web::Data<SitesState>,
     db: Arc<SitesDatabase>,
+    proxy: Arc<ProxyDatabase>,
     driver: Arc<MockDriver>,
 }
 
@@ -165,7 +168,7 @@ fn harness() -> Harness {
         reject_config: Mutex::new(None),
     });
     let state = web::Data::new(
-        SitesState::new(db.clone(), proxy, driver.clone())
+        SitesState::new(db.clone(), proxy.clone(), driver.clone())
             .with_sites_root(dir.path().join("sites")),
     );
     let audit = Arc::new(AuditLogger::new(dir.path().join("audit.db")).unwrap());
@@ -177,6 +180,7 @@ fn harness() -> Harness {
         jobs,
         state,
         db,
+        proxy,
         driver,
     }
 }
@@ -975,4 +979,246 @@ async fn docroot_is_only_revealed_to_operators() {
             }
         }
     }
+}
+
+#[actix_web::test]
+async fn aliases_are_validated_created_and_updated() {
+    let h = harness();
+    let app = app!(h);
+
+    let out = create(
+        &h,
+        &app,
+        json!({
+            "domain": "shop.example.com",
+            "aliases": ["WWW.Shop.Example.com.", "store.example.com", "www.shop.example.com"],
+            "runtime_kind": "static",
+            "nginx_version": "1.26"
+        }),
+    )
+    .await;
+    let id = out["site"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        out["site"]["aliases"],
+        json!(["www.shop.example.com", "store.example.com"])
+    );
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{id}"),
+            Some(UserRole::Viewer),
+            None,
+        ),
+    )
+    .await;
+    let got: Value = test::read_body_json(resp).await;
+    assert_eq!(
+        got["aliases"],
+        json!(["www.shop.example.com", "store.example.com"])
+    );
+
+    // Invalid alias inputs on create
+    let too_many: Vec<String> = (0..=MAX_ALIASES)
+        .map(|i| format!("a{i}.example.com"))
+        .collect();
+    for bad in [
+        json!({ "domain": "x.example.com", "aliases": ["X.Example.com"], "runtime_kind": "static" }),
+        json!({ "domain": "x.example.com", "aliases": ["not a domain"], "runtime_kind": "static" }),
+        json!({ "domain": "x.example.com", "aliases": too_many, "runtime_kind": "static" }),
+    ] {
+        let resp = test::call_service(
+            &app,
+            req("POST", "/api/sites", Some(UserRole::Operator), Some(bad)),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    // Update aliases via PATCH /runtime
+    let resp = test::call_service(
+        &app,
+        req(
+            "PATCH",
+            &format!("/api/sites/{id}/runtime"),
+            Some(UserRole::Operator),
+            Some(json!({ "aliases": ["Outlet.Example.com"] })),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let out: Value = test::read_body_json(resp).await;
+    assert_eq!(
+        wait_job(&h, out["job_id"].as_str().unwrap()).await,
+        "completed"
+    );
+    assert_eq!(
+        h.db.get(&id).unwrap().unwrap().aliases,
+        vec!["outlet.example.com"]
+    );
+}
+
+#[actix_web::test]
+async fn duplicate_alias_collisions_return_409_on_create_and_update() {
+    let h = harness();
+    let app = app!(h);
+
+    create(
+        &h,
+        &app,
+        json!({
+            "domain": "primary.example.com",
+            "aliases": ["alias.example.com"],
+            "runtime_kind": "static"
+        }),
+    )
+    .await;
+
+    // Create colliding on primary -> existing alias, and alias -> existing primary/alias
+    for body in [
+        json!({ "domain": "alias.example.com", "runtime_kind": "static" }),
+        json!({ "domain": "other.example.com", "aliases": ["primary.example.com"], "runtime_kind": "static" }),
+        json!({ "domain": "other.example.com", "aliases": ["alias.example.com"], "runtime_kind": "static" }),
+    ] {
+        let resp = test::call_service(
+            &app,
+            req("POST", "/api/sites", Some(UserRole::Operator), Some(body)),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    let other = create(
+        &h,
+        &app,
+        json!({ "domain": "other.example.com", "runtime_kind": "static" }),
+    )
+    .await;
+    let other_id = other["site"]["id"].as_str().unwrap().to_string();
+
+    // Also add an app proxy route collision
+    h.proxy
+        .create_or_update_route(&ProxyRoute {
+            id: "r-app".into(),
+            app_id: "nextcloud".into(),
+            domain: Some("cloud.example.com".into()),
+            path_prefix: None,
+            target_url: "http://127.0.0.1:18080".into(),
+            websocket_support: true,
+            created_at: "t".into(),
+        })
+        .unwrap();
+
+    for alias in [
+        "primary.example.com",
+        "alias.example.com",
+        "cloud.example.com",
+    ] {
+        let resp = test::call_service(
+            &app,
+            req(
+                "PATCH",
+                &format!("/api/sites/{other_id}/runtime"),
+                Some(UserRole::Operator),
+                Some(json!({ "aliases": [alias] })),
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT, "alias {alias}");
+    }
+}
+
+#[actix_web::test]
+async fn effective_ssl_enabled_reflects_ssl_db_coverage() {
+    let h = harness();
+    let ssl_db = Arc::new(SslDatabase::new(h._dir.path().join("ssl.db")).unwrap());
+    let (tx, _) = tokio::sync::broadcast::channel::<wadm::api::monitor::SystemStats>(4);
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(wadm::api::monitor::AppState {
+                sys: Mutex::new(System::new()),
+                networks: Mutex::new(Networks::new()),
+                metrics_sender: tx,
+            }))
+            .app_data(h.state.clone())
+            .app_data(web::Data::new(h.audit.clone()))
+            .app_data(web::Data::new(h.jobs.clone()))
+            .app_data(web::Data::new(ssl_db.clone()))
+            .service(web::scope("/api").wrap(Auth).configure(wadm::api::config)),
+    )
+    .await;
+
+    let covered_site = create(&h, &app, php_site("blog.example.com")).await;
+    let covered_id = covered_site["site"]["id"].as_str().unwrap().to_string();
+    let deep_site = create(&h, &app, php_site("a.b.example.com")).await;
+    let deep_id = deep_site["site"]["id"].as_str().unwrap().to_string();
+    let local_ssl_site = create(&h, &app, php_site("own.other.net")).await;
+    let local_ssl_id = local_ssl_site["site"]["id"].as_str().unwrap().to_string();
+    h.db.set_ssl_enabled(&local_ssl_id, true).unwrap();
+
+    // SSL disabled -> only site.ssl_enabled=true reports true
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{covered_id}"),
+            Some(UserRole::Viewer),
+            None,
+        ),
+    )
+    .await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["ssl_enabled"], false);
+
+    // Enable wildcard cert for *.example.com
+    ssl_db
+        .update_certificate(&CertMetaUpdate {
+            mode: "lets_encrypt",
+            domain: Some("*.example.com"),
+            email: None,
+            cert_path: "/tmp/c.pem",
+            key_path: "/tmp/k.pem",
+            issuer: "LE",
+            expires_at: None,
+        })
+        .unwrap();
+    ssl_db.set_enabled(true, false).unwrap();
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{covered_id}"),
+            Some(UserRole::Viewer),
+            None,
+        ),
+    )
+    .await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["ssl_enabled"], true);
+
+    let resp = test::call_service(
+        &app,
+        req(
+            "GET",
+            &format!("/api/sites/{deep_id}"),
+            Some(UserRole::Viewer),
+            None,
+        ),
+    )
+    .await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(
+        body["ssl_enabled"], false,
+        "wildcard only covers single label"
+    );
+
+    let resp =
+        test::call_service(&app, req("GET", "/api/sites", Some(UserRole::Viewer), None)).await;
+    let list: Vec<Value> = test::read_body_json(resp).await;
+    let by_domain = |d: &str| list.iter().find(|s| s["domain"] == d).unwrap().clone();
+    assert_eq!(by_domain("blog.example.com")["ssl_enabled"], true);
+    assert_eq!(by_domain("a.b.example.com")["ssl_enabled"], false);
+    assert_eq!(by_domain("own.other.net")["ssl_enabled"], true);
 }

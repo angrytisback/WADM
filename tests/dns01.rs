@@ -430,6 +430,7 @@ fn renewal_uses_stored_challenge() {
             domain: "*.example.com".into(),
             email: "a@example.com".into(),
             challenge: AcmeChallengeKind::Dns01,
+            per_domain: false,
         })
     );
     assert_eq!(

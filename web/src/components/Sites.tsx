@@ -60,6 +60,13 @@ function isBusy(site: Site): boolean {
   return site.status === 'creating' || site.status === 'updating';
 }
 
+function parseAliases(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 interface RuntimeFieldsProps {
   catalog: SiteRuntimeCatalog;
   kind: SiteRuntimeKind;
@@ -128,36 +135,46 @@ const formGrid: React.CSSProperties = {
 
 interface CreateDialogProps {
   catalog: SiteRuntimeCatalog;
+  admin: boolean;
   onClose: () => void;
-  onSubmit: (req: SiteCreateRequest) => Promise<void>;
+  onSubmit: (req: SiteCreateRequest, openDns: boolean) => Promise<void>;
 }
 
-const CreateSiteDialog: React.FC<CreateDialogProps> = ({ catalog, onClose, onSubmit }) => {
+const CreateSiteDialog: React.FC<CreateDialogProps> = ({ catalog, admin, onClose, onSubmit }) => {
   const titleId = useId();
   const domainId = useId();
+  const aliasesId = useId();
   const kindId = useId();
   const [domain, setDomain] = useState('');
+  const [aliasesInput, setAliasesInput] = useState('');
   const [kind, setKind] = useState<SiteRuntimeKind>('php_nginx');
   const [nginx, setNginx] = useState(catalog.default_nginx);
   const [php, setPhp] = useState(catalog.default_php);
   const [memory, setMemory] = useState(256);
   const [cpus, setCpus] = useState(0.5);
+  const [openDns, setOpenDns] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const parsedAliases = useMemo(() => parseAliases(aliasesInput), [aliasesInput]);
   const domainValid = DOMAIN_RE.test(domain.trim());
+  const aliasesValid = parsedAliases.every((a) => DOMAIN_RE.test(a));
 
   const submit = async () => {
-    if (!domainValid || submitting) return;
+    if (!domainValid || !aliasesValid || submitting) return;
     setSubmitting(true);
     try {
-      await onSubmit({
-        domain: domain.trim(),
-        runtime_kind: kind,
-        nginx_version: nginx,
-        php_version: kind === 'php_nginx' ? php : undefined,
-        memory_limit_mb: memory,
-        cpus,
-      });
+      await onSubmit(
+        {
+          domain: domain.trim(),
+          ...(parsedAliases.length > 0 ? { aliases: parsedAliases } : {}),
+          runtime_kind: kind,
+          nginx_version: nginx,
+          php_version: kind === 'php_nginx' ? php : undefined,
+          memory_limit_mb: memory,
+          cpus,
+        },
+        openDns,
+      );
     } finally {
       setSubmitting(false);
     }
@@ -174,6 +191,15 @@ const CreateSiteDialog: React.FC<CreateDialogProps> = ({ catalog, onClose, onSub
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => setDomain(e.target.value)}
+        />
+        <label htmlFor={aliasesId}>Aliases</label>
+        <input
+          id={aliasesId}
+          value={aliasesInput}
+          placeholder="www.example.com, shop.example.com"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setAliasesInput(e.target.value)}
         />
         <label htmlFor={kindId}>Runtime</label>
         <select id={kindId} value={kind} onChange={(e) => setKind(e.target.value as SiteRuntimeKind)}>
@@ -192,12 +218,26 @@ const CreateSiteDialog: React.FC<CreateDialogProps> = ({ catalog, onClose, onSub
           onMemory={setMemory}
           onCpus={setCpus}
         />
+        {admin && (
+          <>
+            <span />
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={openDns} onChange={(e) => setOpenDns(e.target.checked)} />
+              Open DNS setup after creating
+            </label>
+          </>
+        )}
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
         <button type="button" className="btn secondary" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn-primary" disabled={!domainValid || submitting} onClick={submit}>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!domainValid || !aliasesValid || submitting}
+          onClick={submit}
+        >
           Create Site
         </button>
       </div>
@@ -214,11 +254,16 @@ interface SwitchDialogProps {
 
 const SwitchRuntimeDialog: React.FC<SwitchDialogProps> = ({ site, catalog, onClose, onSubmit }) => {
   const titleId = useId();
+  const aliasesId = useId();
   const [nginx, setNginx] = useState(site.nginx_version);
   const [php, setPhp] = useState(site.php_version ?? catalog.default_php);
   const [memory, setMemory] = useState(site.memory_limit_mb);
   const [cpus, setCpus] = useState(site.cpus);
+  const [aliasesInput, setAliasesInput] = useState((site.aliases ?? []).join(', '));
   const [submitting, setSubmitting] = useState(false);
+
+  const parsedAliases = useMemo(() => parseAliases(aliasesInput), [aliasesInput]);
+  const aliasesValid = parsedAliases.every((a) => DOMAIN_RE.test(a));
 
   const update = useMemo(() => {
     const u: SiteRuntimeUpdate = {};
@@ -226,12 +271,16 @@ const SwitchRuntimeDialog: React.FC<SwitchDialogProps> = ({ site, catalog, onClo
     if (site.runtime_kind === 'php_nginx' && php !== site.php_version) u.php_version = php;
     if (memory !== site.memory_limit_mb) u.memory_limit_mb = memory;
     if (cpus !== site.cpus) u.cpus = cpus;
+    const prev = site.aliases ?? [];
+    if (parsedAliases.length !== prev.length || parsedAliases.some((a, i) => a !== prev[i])) {
+      u.aliases = parsedAliases;
+    }
     return u;
-  }, [nginx, php, memory, cpus, site]);
+  }, [nginx, php, memory, cpus, parsedAliases, site]);
   const changed = Object.keys(update).length > 0;
 
   const submit = async () => {
-    if (!changed || submitting) return;
+    if (!changed || !aliasesValid || submitting) return;
     setSubmitting(true);
     try {
       await onSubmit(update);
@@ -258,12 +307,21 @@ const SwitchRuntimeDialog: React.FC<SwitchDialogProps> = ({ site, catalog, onClo
           onMemory={setMemory}
           onCpus={setCpus}
         />
+        <label htmlFor={aliasesId}>Aliases</label>
+        <input
+          id={aliasesId}
+          value={aliasesInput}
+          placeholder="www.example.com, shop.example.com"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setAliasesInput(e.target.value)}
+        />
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
         <button type="button" className="btn secondary" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn-primary" disabled={!changed || submitting} onClick={submit}>
+        <button type="button" className="btn-primary" disabled={!changed || !aliasesValid || submitting} onClick={submit}>
           Apply Runtime
         </button>
       </div>
@@ -332,20 +390,20 @@ export const Sites: React.FC<SitesProps> = ({ pollMs = 5000, onNavigate, onOpenF
     init: RequestInit,
     jobTitle: string,
     failure: string,
-  ): Promise<boolean> => {
+  ): Promise<{ job_id?: string; site?: Site } | null> => {
     try {
       const res = await fetch(url, init);
       if (!res.ok) {
         addToast(await readError(res, failure), 'error');
-        return false;
+        return null;
       }
       const data = await res.json();
       if (data?.job_id) trackJob(data.job_id, jobTitle);
       await refresh();
-      return true;
+      return data;
     } catch {
       addToast(failure, 'error');
-      return false;
+      return null;
     }
   };
 
@@ -355,19 +413,24 @@ export const Sites: React.FC<SitesProps> = ({ pollMs = 5000, onNavigate, onOpenF
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  const createSite = async (req: SiteCreateRequest) => {
-    const ok = await runJob('/api/sites', jsonInit('POST', req), `Creating ${req.domain}`, 'Failed to create site');
-    if (ok) setCreating(false);
+  const createSite = async (req: SiteCreateRequest, openDns: boolean) => {
+    const data = await runJob('/api/sites', jsonInit('POST', req), `Creating ${req.domain}`, 'Failed to create site');
+    if (data) {
+      setCreating(false);
+      if (openDns && data.site) {
+        setDnsFor(data.site);
+      }
+    }
   };
 
   const switchRuntime = async (site: Site, update: SiteRuntimeUpdate) => {
-    const ok = await runJob(
+    const data = await runJob(
       `/api/sites/${site.id}/runtime`,
       jsonInit('PATCH', update),
       `Switching runtime of ${site.domain}`,
       'Failed to switch runtime',
     );
-    if (ok) setSwitching(null);
+    if (data) setSwitching(null);
   };
 
   const action = (site: Site, name: 'start' | 'stop' | 'restart') =>
@@ -454,14 +517,32 @@ export const Sites: React.FC<SitesProps> = ({ pollMs = 5000, onNavigate, onOpenF
             <tbody>
               {sites.map((site) => (
                 <tr key={site.id} data-testid={`site-row-${site.domain}`}>
-                  <td style={{ fontWeight: 600 }}>{site.domain}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    <div>{site.domain}</div>
+                    {site.aliases && site.aliases.length > 0 && (
+                      <div style={{ fontSize: '0.78rem', fontWeight: 400, color: 'var(--text-secondary)' }}>
+                        {site.aliases.join(', ')}
+                      </div>
+                    )}
+                  </td>
                   <td>
-                    <span
-                      title={site.last_error ?? undefined}
-                      style={{ ...badgeStyle, color: STATUS_COLORS[site.status], borderColor: STATUS_COLORS[site.status] }}
-                    >
-                      {site.status}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      <span
+                        title={site.last_error ?? undefined}
+                        style={{ ...badgeStyle, color: STATUS_COLORS[site.status], borderColor: STATUS_COLORS[site.status] }}
+                      >
+                        {site.status}
+                      </span>
+                      <span
+                        style={{
+                          ...badgeStyle,
+                          color: site.ssl_enabled ? 'var(--success, #22c55e)' : 'var(--text-secondary, #94a3b8)',
+                          borderColor: site.ssl_enabled ? 'var(--success, #22c55e)' : 'var(--border-color, rgba(148,163,184,0.35))',
+                        }}
+                      >
+                        {site.ssl_enabled ? 'HTTPS' : 'HTTP'}
+                      </span>
+                    </div>
                   </td>
                   <td>
                     <span style={badgeStyle}>nginx {site.nginx_version}</span>
@@ -572,7 +653,7 @@ export const Sites: React.FC<SitesProps> = ({ pollMs = 5000, onNavigate, onOpenF
       </div>
 
       {creating && catalog && (
-        <CreateSiteDialog catalog={catalog} onClose={() => setCreating(false)} onSubmit={createSite} />
+        <CreateSiteDialog catalog={catalog} admin={admin} onClose={() => setCreating(false)} onSubmit={createSite} />
       )}
       {dnsFor && (
         <DnsSetupOffer appId={`site-${dnsFor.id}`} kind="host" domain={dnsFor.domain} onClose={() => setDnsFor(null)} />

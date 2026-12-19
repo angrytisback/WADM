@@ -75,6 +75,7 @@ const SystemManagement: React.FC = () => {
   const [powerStatus, setPowerStatus] = useState<PowerStatus | null>(null);
   const [isPowerActionLoading, setIsPowerActionLoading] = useState(false);
   const [dnsStats, setDnsStats] = useState<string>('');
+  const [showRawDnsStats, setShowRawDnsStats] = useState<boolean>(false);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   // Cron state
@@ -893,7 +894,7 @@ const SystemManagement: React.FC = () => {
             {/* Network Resolver */}
             <section>
               <div className="glass-panel" style={{ padding: '1.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem', gap: '1rem', flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                     <div style={{ 
                       width: '44px', height: '44px', borderRadius: '12px', 
@@ -907,25 +908,129 @@ const SystemManagement: React.FC = () => {
                       <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '0.2rem 0 0 0' }}>DNS statistics and cache management</p>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {dnsStats && (
+                      <button className="btn-sm" onClick={() => setShowRawDnsStats(v => !v)}>
+                        {showRawDnsStats ? 'Visual View' : 'Raw Output'}
+                      </button>
+                    )}
                     <button className="btn-sm" onClick={fetchDnsStats}><FaSync /> Refresh</button>
                     <button className="btn-sm danger" onClick={handleFlushDns} disabled={!canManage} title={privilegeHint}><FaEraser /> Flush Cache</button>
                   </div>
                 </div>
-                
-                <div className="glass-panel" style={{ 
-                  background: 'rgba(0,0,0,0.3)', 
-                  padding: '1.25rem', 
-                  borderRadius: '10px',
-                  border: '1px solid rgba(255,255,255,0.05)'
-                }}>
-                  <pre style={{ 
-                    margin: 0, fontSize: '0.75rem', color: 'var(--accent-color)', 
-                    fontFamily: 'JetBrains Mono, monospace', overflowX: 'auto' 
+
+                {!dnsStats ? (
+                  <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                    Awaiting resolver data...
+                  </div>
+                ) : showRawDnsStats ? (
+                  <div className="glass-panel" style={{ 
+                    background: 'rgba(0,0,0,0.3)', 
+                    padding: '1.25rem', 
+                    borderRadius: '10px',
+                    border: '1px solid rgba(255,255,255,0.05)'
                   }}>
-                    {dnsStats || "Awaiting resolver data..."}
-                  </pre>
-                </div>
+                    <pre style={{ 
+                      margin: 0, fontSize: '0.75rem', color: 'var(--accent-color)', 
+                      fontFamily: 'JetBrains Mono, monospace', overflowX: 'auto' 
+                    }}>
+                      {dnsStats}
+                    </pre>
+                  </div>
+                ) : (() => {
+                  const sections: { title: string; items: { label: string; value: string }[] }[] = [];
+                  let current = { title: 'Resolver', items: [] as { label: string; value: string }[] };
+                  for (const rawLine of dnsStats.split('\n')) {
+                    const line = rawLine.trim();
+                    if (!line) continue;
+                    const colonIdx = line.indexOf(':');
+                    if (colonIdx === -1) {
+                      if (current.items.length > 0) sections.push(current);
+                      current = { title: line, items: [] };
+                    } else {
+                      const label = line.slice(0, colonIdx).trim();
+                      const value = line.slice(colonIdx + 1).trim();
+                      if (value === '') {
+                        if (current.items.length > 0) sections.push(current);
+                        current = { title: label, items: [] };
+                      } else {
+                        current.items.push({ label, value });
+                      }
+                    }
+                  }
+                  if (current.items.length > 0) sections.push(current);
+
+                  if (sections.length === 0) {
+                    return (
+                      <div style={{ padding: '1rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                        {dnsStats}
+                      </div>
+                    );
+                  }
+
+                  const allItems = sections.flatMap(s => s.items);
+                  const numVal = (re: RegExp) => {
+                    const found = allItems.find(i => re.test(i.label));
+                    if (!found) return null;
+                    const n = parseInt(found.value.replace(/[^\d]/g, ''), 10);
+                    return Number.isNaN(n) ? null : n;
+                  };
+                  const hits = numVal(/^Cache Hits$/i);
+                  const misses = numVal(/^Cache Misses$/i);
+                  const hitRate = hits !== null && misses !== null && (hits + misses) > 0
+                    ? Math.round((hits / (hits + misses)) * 100)
+                    : null;
+
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      {hitRate !== null && (
+                        <div style={{
+                          padding: '1rem 1.25rem',
+                          borderRadius: '10px',
+                          background: 'rgba(255,255,255,0.03)',
+                          border: '1px solid var(--glass-border)',
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                            <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Cache Hit Ratio</span>
+                            <span style={{ fontSize: '1rem', fontWeight: 700, color: hitRate >= 50 ? 'var(--success)' : 'var(--warning)' }}>{hitRate}%</span>
+                          </div>
+                          <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                            <div style={{
+                              width: `${hitRate}%`,
+                              height: '100%',
+                              background: hitRate >= 50 ? 'var(--success)' : 'var(--warning)',
+                              borderRadius: '999px',
+                              transition: 'width 0.3s ease',
+                            }} />
+                          </div>
+                        </div>
+                      )}
+                      {sections.map((sec, sIdx) => (
+                        <div key={sIdx} style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-secondary)' }}>
+                            {sec.title}
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                            {sec.items.map((item, iIdx) => (
+                              <div key={iIdx} style={{
+                                padding: '0.85rem 1rem',
+                                borderRadius: '10px',
+                                background: 'rgba(0,0,0,0.22)',
+                                border: '1px solid rgba(255,255,255,0.06)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.25rem',
+                              }}>
+                                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>{item.label}</span>
+                                <span style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{item.value}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </section>
           </div>

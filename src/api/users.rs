@@ -55,6 +55,7 @@ pub async fn create_user(
                 "SUCCESS",
                 Some(&format!("Created user with role {}", role.as_str())),
             );
+            crate::bump_auth_cache_epoch();
             Ok(HttpResponse::Ok().json(user))
         }
         Err(e) => {
@@ -98,6 +99,7 @@ pub async fn update_user_role(
                 "SUCCESS",
                 Some(&format!("Role changed to {}", new_role.as_str())),
             );
+            crate::bump_auth_cache_epoch();
             Ok(HttpResponse::Ok().json(serde_json::json!({
                 "status": "ok",
                 "message": format!("Role updated to {}", new_role.as_str())
@@ -137,6 +139,7 @@ pub async fn update_user_password(
                 "SUCCESS",
                 None,
             );
+            crate::bump_auth_cache_epoch();
             Ok(HttpResponse::Ok().json(serde_json::json!({
                 "status": "ok",
                 "message": "Password reset successfully"
@@ -176,6 +179,7 @@ pub async fn delete_user(
                 "SUCCESS",
                 None,
             );
+            crate::bump_auth_cache_epoch();
             Ok(HttpResponse::Ok().json(serde_json::json!({
                 "status": "ok",
                 "message": "User deleted successfully"

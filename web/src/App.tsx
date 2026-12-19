@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, useCallback } from 'react';
+import { Component, useState, useEffect, lazy, Suspense, useCallback, type ReactNode } from 'react';
 import SystemInfo from './components/SystemInfo';
 import Login from './components/Login';
 import Setup from './components/Setup';
@@ -27,6 +27,59 @@ import { LayoutProvider, useLayout } from './context/LayoutContext';
 import { SidebarNav } from './components/SidebarNav';
 import { DEFAULT_NAV_GROUPS, PINNED_GROUP_ID } from './utils/layout';
 import { HeaderNodeSwitcher } from './components/HeaderNodeSwitcher';
+import { checkAndSyncServerCache } from './utils/cacheSync';
+
+class ModuleErrorBoundary extends Component<
+  { resetKey: string; children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { resetKey: string; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { hasError: true, message };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  componentDidCatch(error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const isChunkError =
+      /Loading chunk|ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg);
+    if (isChunkError && !sessionStorage.getItem('wadm_chunk_reloaded')) {
+      sessionStorage.setItem('wadm_chunk_reloaded', '1');
+      window.location.reload();
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', maxWidth: '520px', margin: '2rem auto' }}>
+          <h3 style={{ marginTop: 0, color: 'var(--warning)' }}>Module failed to load</h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            {this.state.message || 'An unexpected error occurred while rendering this view.'}
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 // Code-split heavy administrative & IAM tab panels to optimize initial bundle size & TTI
 const Packages = lazy(() => import('./components/Packages'));
@@ -43,14 +96,14 @@ const UserManagement = lazy(() => import('./components/UserManagement'));
 const SSLManagement = lazy(() => import('./components/SSLManagement'));
 const DnsManagement = lazy(() => import('./components/DnsManagement'));
 const Sites = lazy(() => import('./components/Sites').then(m => ({ default: m.Sites })));
+const ReverseProxy = lazy(() => import('./components/ReverseProxy'));
 const AppStore = lazy(() => import('./components/AppStore').then(m => ({ default: m.AppStore })));
 const FileExplorer = lazy(() => import('./components/FileExplorer').then(m => ({ default: m.FileExplorer })));
 const GpuMonitor = lazy(() => import('./components/GpuMonitor'));
 const ClusterOverview = lazy(() => import('./components/ClusterOverview').then(m => ({ default: m.ClusterOverview })));
+const HealthCheck = lazy(() => import('./components/HealthCheck'));
 const PluginsManagement = lazy(() => import('./components/PluginsManagement').then(m => ({ default: m.PluginsManagement })));
 const AccountSecurity = lazy(() => import('./components/korgan/AccountSecurity'));
-const KorganUsersAdmin = lazy(() => import('./components/korgan/KorganUsersAdmin'));
-const IamOverview = lazy(() => import('./components/korgan/IamOverview'));
 const VerifyEmailView = lazy(() => import('./components/korgan/VerifyEmailView'));
 const ResetPasswordView = lazy(() => import('./components/korgan/ResetPasswordView'));
 const OAuthCallbackView = lazy(() => import('./components/korgan/OAuthCallbackView'));
@@ -61,7 +114,7 @@ import {
   FaCog, FaSignOutAlt, FaBars, FaTimes, FaExclamationTriangle,
   FaListUl, FaLayerGroup, FaStore, FaGlobe, FaFolderOpen, FaPuzzlePiece, FaPlug,
   FaHistory, FaUsers, FaLock, FaNetworkWired, FaMicrochip,
-  FaUserShield, FaCloud, FaPen, FaCheck, FaUndo
+  FaUserShield, FaCloud, FaPen, FaCheck, FaUndo, FaExchangeAlt, FaHeartbeat
 } from 'react-icons/fa';
 
 function getTabFromHash(): string {
@@ -240,9 +293,11 @@ function MainContent() {
             }
             switch (effectiveTab) {
               case 'account-security': return <AccountSecurity />;
-              case 'iam-overview': return isAdmin() ? <IamOverview /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
-              case 'korgan-users': return isAdmin() ? <KorganUsersAdmin /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
+              case 'iam-overview':
+              case 'korgan-users':
+                return isAdmin() ? <UserManagement /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Admin access required</div>;
               case 'cluster': return <ClusterOverview onSelectNodeAndNavigate={() => selectTab('dashboard')} />;
+              case 'health-check': return <HealthCheck onNavigate={selectTab} />;
               case 'management': return <SystemManagement />;
               case 'info': return <SystemInfo />;
               case 'usage': return <SystemUsage />;
@@ -265,6 +320,7 @@ function MainContent() {
                   onOpenFiles={(path) => { setFilesPath(path); selectTab('files'); }}
                 />
               );
+              case 'proxy': return (canOperate() || isAdmin()) ? <ReverseProxy /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               case 'files': return (canOperate() || isAdmin()) ? <FileExplorer key={filesPath ?? '/'} initialPath={filesPath} /> : <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center' }}>Operator access required</div>;
               default: return <Dashboard stats={stats} onNavigate={selectTab} />;
             }
@@ -460,6 +516,7 @@ function MainContent() {
 
   const NAV_ITEMS: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: FaTachometerAlt },
+    { id: 'health-check', label: 'Health Check', icon: FaHeartbeat },
     { id: 'cluster', label: 'Cluster / Nodes', icon: FaNetworkWired, privileged: true },
     { id: 'usage', label: 'System Usage', icon: FaChartPie },
     ...(stats?.gpus && stats.gpus.length > 0 ? [{ id: 'gpu', label: 'GPU Monitor', icon: FaMicrochip }] : []),
@@ -471,6 +528,7 @@ function MainContent() {
     { id: 'docker', label: 'Docker', icon: FaDocker, privileged: true },
     { id: 'database', label: 'Database', icon: FaDatabase, privileged: true, operatorOnly: true },
     { id: 'sites', label: 'Sites / Web', icon: FaGlobe },
+    { id: 'proxy', label: 'Reverse Proxy', icon: FaExchangeAlt, operatorOnly: true },
     { id: 'appstore', label: 'App Store', icon: FaStore },
     { id: 'files', label: 'File Explorer', icon: FaFolderOpen, operatorOnly: true },
     { id: 'terminal', label: 'Terminal', icon: FaTerminal, adminOnly: true },
@@ -481,8 +539,6 @@ function MainContent() {
     { id: 'ssl', label: 'SSL / TLS', icon: FaLock, adminOnly: true },
     { id: 'plugins', label: 'Plugins', icon: FaPuzzlePiece, privileged: true },
     { id: 'settings', label: 'Settings', icon: FaCog },
-    { id: 'iam-overview', label: 'IAM Overview', icon: FaUserShield, adminOnly: true },
-    { id: 'korgan-users', label: 'IAM Users', icon: FaUsers, adminOnly: true },
     ...(korganAuthenticated ? [{ id: 'account-security', label: 'Account & Security', icon: FaUserShield }] : []),
   ];
 
@@ -690,21 +746,23 @@ function MainContent() {
         </header>
 
         <div style={{ flex: 1, minHeight: 0, minWidth: 0, width: '100%' }}>
-          <Suspense fallback={
-            <div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-              <div className="spinner" style={{
-                width: '28px',
-                height: '28px',
-                borderWidth: '3px',
-                borderTopColor: 'var(--accent-color)',
-                margin: '0 auto 1rem auto',
-                display: 'block'
-              }} />
-              <span>Loading module...</span>
-            </div>
-          }>
-            {renderContent()}
-          </Suspense>
+          <ModuleErrorBoundary resetKey={effectiveTab}>
+            <Suspense fallback={
+              <div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                <div className="spinner" style={{
+                  width: '28px',
+                  height: '28px',
+                  borderWidth: '3px',
+                  borderTopColor: 'var(--accent-color)',
+                  margin: '0 auto 1rem auto',
+                  display: 'block'
+                }} />
+                <span>Loading module...</span>
+              </div>
+            }>
+              {renderContent()}
+            </Suspense>
+          </ModuleErrorBoundary>
         </div>
 
       </main>
@@ -713,6 +771,25 @@ function MainContent() {
 }
 
 function App() {
+  useEffect(() => {
+    void checkAndSyncServerCache();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void checkAndSyncServerCache();
+      }
+    };
+    const interval = window.setInterval(() => {
+      void checkAndSyncServerCache();
+    }, 15_000);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, []);
+
   return (
     <ToastProvider>
       <ModalProvider>

@@ -85,6 +85,35 @@ pub async fn issue_letsencrypt_certificate<F>(
 where
     F: Fn(i32, &str) + Send + Sync,
 {
+    let (cert_path, key_path) = get_cert_paths();
+    issue_letsencrypt_certificate_to_paths(
+        domain,
+        email,
+        challenge,
+        challenge_store,
+        dns.as_ref(),
+        cert_path,
+        key_path,
+        progress_cb,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn issue_letsencrypt_certificate_to_paths<F>(
+    domain: &str,
+    email: &str,
+    challenge: AcmeChallengeKind,
+    challenge_store: &AcmeChallengeStore,
+    dns: Option<&Dns01Context>,
+    cert_path: PathBuf,
+    key_path: PathBuf,
+    log_fn: F,
+) -> Result<AcmeIssueResult, String>
+where
+    F: Fn(i32, &str) + Send + Sync,
+{
+    let progress_cb = log_fn;
     let domain = domain.trim();
     if domain.is_empty() {
         return Err("Domain name cannot be empty".to_string());
@@ -233,7 +262,7 @@ where
             progress_cb(50, "Setting up DNS-01 challenge records...");
             let order_ref = &mut order;
             let progress = &progress_cb;
-            let ctx_ref = &ctx;
+            let ctx_ref = ctx;
             // The records are removed again whether validation succeeds or not.
             dns01::run_with_cleanup(ctx.provider.as_ref(), &ctx.zone_id, |ids| async move {
                 {
@@ -317,8 +346,6 @@ where
         .map_err(|e| format!("Failed to retrieve certificate chain: {}", e))?;
 
     let key_pem = key_pair.serialize_pem();
-
-    let (cert_path, key_path) = get_cert_paths();
 
     {
         let mut f_cert = File::create(&cert_path)

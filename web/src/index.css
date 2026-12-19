@@ -398,6 +398,10 @@ h2 {
 
 /* Badges */
 .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
   padding: 0.22rem 0.65rem;
   border-radius: 999px;
   font-size: 0.72rem;

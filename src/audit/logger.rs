@@ -107,7 +107,7 @@ impl AuditLogger {
         details: Option<&str>,
     ) {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute(
             "INSERT INTO audit_logs (timestamp, username, role, action, resource, ip_address, status, details)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -149,7 +149,7 @@ impl AuditLogger {
         let limit = query.limit.unwrap_or(50).clamp(1, 200);
         let offset = (page - 1) * limit;
 
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         let mut conditions = Vec::new();
         let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();

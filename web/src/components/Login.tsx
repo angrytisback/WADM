@@ -52,9 +52,6 @@ export default function Login() {
 
     const wadmLoginForm = (
         <div>
-            <h2 style={{ textAlign: 'center', marginBottom: '1.5rem', fontSize: '1.55rem' }}>
-                WADM Panel Login
-            </h2>
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 <div>
                     <label

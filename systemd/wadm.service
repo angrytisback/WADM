@@ -16,6 +16,7 @@ ExecStart=/usr/local/bin/wadm
 # Runtime environment
 Environment=RUST_LOG=info
 Environment=WADM_DATA_DIR=/var/lib/wadm
+EnvironmentFile=-/etc/wadm/wadm.env
 
 # Restart policy
 Restart=on-failure

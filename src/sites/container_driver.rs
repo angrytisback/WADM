@@ -371,26 +371,59 @@ impl ContainerSiteDriver {
         false
     }
 
+    fn cleanup_site_routes(&self, site_id: &str) -> Result<(), SiteError> {
+        let base = site_route_app_id(site_id);
+        let alias_prefix = format!("{base}-alias-");
+        let routes = self
+            .proxy
+            .list_routes()
+            .map_err(|e| SiteError::Storage(e.to_string()))?;
+        for r in routes {
+            if r.app_id == base || r.app_id.starts_with(&alias_prefix) {
+                self.proxy
+                    .delete_route_by_app_id(&r.app_id)
+                    .map_err(|e| SiteError::Storage(e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     fn register_route(&self, site: &Site) -> Result<(), SiteError> {
-        let route = ProxyRoute {
+        self.cleanup_site_routes(&site.id)?;
+        let base_app_id = site_route_app_id(&site.id);
+        let target_url = format!("http://127.0.0.1:{}", site.local_port);
+        let now = chrono::Utc::now().to_rfc3339();
+        let primary = ProxyRoute {
             id: uuid::Uuid::new_v4().to_string(),
-            app_id: site_route_app_id(&site.id),
+            app_id: base_app_id.clone(),
             domain: Some(site.domain.clone()),
             path_prefix: None,
-            target_url: format!("http://127.0.0.1:{}", site.local_port),
+            target_url: target_url.clone(),
             websocket_support: true,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: now.clone(),
         };
         self.proxy
-            .create_or_update_route(&route)
-            .map_err(|e| SiteError::Storage(e.to_string()))
+            .create_or_update_route(&primary)
+            .map_err(|e| SiteError::Storage(e.to_string()))?;
+        for (i, alias) in site.aliases.iter().enumerate() {
+            let route = ProxyRoute {
+                id: uuid::Uuid::new_v4().to_string(),
+                app_id: format!("{base_app_id}-alias-{i}"),
+                domain: Some(alias.clone()),
+                path_prefix: None,
+                target_url: target_url.clone(),
+                websocket_support: true,
+                created_at: now.clone(),
+            };
+            self.proxy
+                .create_or_update_route(&route)
+                .map_err(|e| SiteError::Storage(e.to_string()))?;
+        }
+        Ok(())
     }
 
     fn remove_route(&self, site_id: &str) {
-        if let Err(e) = self
-            .proxy
-            .delete_route_by_app_id(&site_route_app_id(site_id))
-        {
+        if let Err(e) = self.cleanup_site_routes(site_id) {
             log::warn!("failed to remove proxy route of site {site_id}: {e}");
         }
     }
@@ -552,6 +585,7 @@ impl SiteRuntimeDriver for ContainerSiteDriver {
         log("Swapping containers");
         match self.bring_up(target, log).await {
             Ok(()) => {
+                self.register_route(target)?;
                 self.db.update_runtime(target)?;
                 self.db.set_status(&target.id, SiteStatus::Running, None)?;
                 log("Runtime switched");
@@ -803,6 +837,7 @@ mod tests {
     fn new_site(f: &Fixture, kind: RuntimeKind) -> Site {
         let req = SiteCreateRequest {
             domain: "shop.example.com".into(),
+            aliases: Vec::new(),
             runtime_kind: kind,
             nginx_version: Some("1.26".into()),
             php_version: (kind == RuntimeKind::PhpNginx).then(|| "8.3".to_string()),
@@ -1402,5 +1437,91 @@ mod tests {
             .read_logs(&site, LogKind::PhpFpm, 10)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn aliases_sync_proxy_routes_on_create_switch_and_delete() {
+        let f = fixture();
+        let req = SiteCreateRequest {
+            domain: "shop.example.com".into(),
+            aliases: vec!["www.shop.example.com".into(), "store.example.com".into()],
+            runtime_kind: RuntimeKind::Static,
+            nginx_version: Some("1.26".into()),
+            php_version: None,
+            memory_limit_mb: None,
+            cpus: None,
+        };
+        let site = register_site(&f.db, &f.proxy, &req.validate().unwrap()).unwrap();
+        f.driver.create_site(&site, &noop).await.unwrap();
+
+        assert!(read(&f, &site, "conf/nginx.conf")
+            .contains("server_name shop.example.com www.shop.example.com store.example.com;"));
+        let r0 = f
+            .proxy
+            .get_route_by_domain("www.shop.example.com")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            r0.app_id,
+            format!("{}-alias-0", site_route_app_id(&site.id))
+        );
+        let r1 = f
+            .proxy
+            .get_route_by_domain("store.example.com")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            r1.app_id,
+            format!("{}-alias-1", site_route_app_id(&site.id))
+        );
+
+        // Switch aliases: drop store.example.com and add outlet.example.com
+        let current = f.db.get(&site.id).unwrap().unwrap();
+        let target = SiteRuntimeUpdate {
+            aliases: Some(vec!["outlet.example.com".into()]),
+            ..Default::default()
+        }
+        .apply_to(&current)
+        .unwrap();
+        f.driver
+            .switch_runtime(&current, &target, &noop)
+            .await
+            .unwrap();
+
+        assert!(f
+            .proxy
+            .get_route_by_domain("www.shop.example.com")
+            .unwrap()
+            .is_none());
+        assert!(f
+            .proxy
+            .get_route_by_domain("store.example.com")
+            .unwrap()
+            .is_none());
+        assert!(f
+            .proxy
+            .get_route_by_domain("outlet.example.com")
+            .unwrap()
+            .is_some());
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_some());
+        assert!(read(&f, &site, "conf/nginx.conf")
+            .contains("server_name shop.example.com outlet.example.com;"));
+
+        // Delete removes primary + remaining alias routes
+        f.driver.delete_site(&target, true, &noop).await.unwrap();
+        assert!(f
+            .proxy
+            .get_route_by_domain("shop.example.com")
+            .unwrap()
+            .is_none());
+        assert!(f
+            .proxy
+            .get_route_by_domain("outlet.example.com")
+            .unwrap()
+            .is_none());
     }
 }

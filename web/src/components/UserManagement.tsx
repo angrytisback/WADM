@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useId, lazy, Suspense } from 'react';
 import {
   FaUsers,
   FaUserPlus,
@@ -19,6 +19,9 @@ import {
 import type { User, UserRole } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+
+const KorganUsersAdmin = lazy(() => import('./korgan/KorganUsersAdmin'));
+const IamOverview = lazy(() => import('./korgan/IamOverview'));
 
 interface NativeModalProps {
   open: boolean;
@@ -117,7 +120,7 @@ const PROTECTED_SYSTEM_GROUPS = new Set([
 ]);
 
 export const UserManagement: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'panel' | 'system' | 'groups'>('panel');
+  const [activeTab, setActiveTab] = useState<'panel' | 'system' | 'groups' | 'iam-users' | 'iam-overview'>('panel');
 
   // WADM Panel Users state
   const [users, setUsers] = useState<User[]>([]);
@@ -547,42 +550,44 @@ export const UserManagement: React.FC = () => {
               </p>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {(activeTab === 'panel' || activeTab === 'system' || activeTab === 'groups') && (
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
 
-            <button
-              className="btn-secondary"
-              onClick={() => { fetchUsers(); fetchSystemUsers(); }}
-              disabled={loading || systemLoading}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.8rem' }}
-            >
-              <FaSync className={loading || systemLoading ? 'animate-spin' : ''} /> Refresh
-            </button>
-            {activeTab === 'panel' ? (
               <button
-                className="btn-primary"
-                onClick={() => setShowCreateModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
+                className="btn-secondary"
+                onClick={() => { fetchUsers(); fetchSystemUsers(); }}
+                disabled={loading || systemLoading}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.8rem' }}
               >
-                <FaUserPlus /> Add Panel User
+                <FaSync className={loading || systemLoading ? 'animate-spin' : ''} /> Refresh
               </button>
-            ) : activeTab === 'system' ? (
-              <button
-                className="btn-primary"
-                onClick={() => setShowCreateSysUserModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
-              >
-                <FaUserPlus /> Add Linux User
-              </button>
-            ) : (
-              <button
-                className="btn-primary"
-                onClick={() => setShowCreateGroupModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
-              >
-                <FaPlus /> Add Linux Group
-              </button>
-            )}
-          </div>
+              {activeTab === 'panel' ? (
+                <button
+                  className="btn-primary"
+                  onClick={() => setShowCreateModal(true)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
+                >
+                  <FaUserPlus /> Add Panel User
+                </button>
+              ) : activeTab === 'system' ? (
+                <button
+                  className="btn-primary"
+                  onClick={() => setShowCreateSysUserModal(true)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
+                >
+                  <FaUserPlus /> Add Linux User
+                </button>
+              ) : (
+                <button
+                  className="btn-primary"
+                  onClick={() => setShowCreateGroupModal(true)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem' }}
+                >
+                  <FaPlus /> Add Linux Group
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Tab Switcher */}
@@ -643,6 +648,44 @@ export const UserManagement: React.FC = () => {
             }}
           >
             <FaLayerGroup /> Linux Groups ({systemGroups.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('iam-users')}
+            style={{
+              padding: '0.5rem 1.25rem',
+              borderRadius: '8px',
+              border: 'none',
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: '0.9rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              background: activeTab === 'iam-users' ? 'var(--accent-solid)' : 'transparent',
+              color: activeTab === 'iam-users' ? '#f8fafc' : 'var(--text-secondary)',
+              transition: 'all 0.2s'
+            }}
+          >
+            <FaUsers /> IAM Users
+          </button>
+          <button
+            onClick={() => setActiveTab('iam-overview')}
+            style={{
+              padding: '0.5rem 1.25rem',
+              borderRadius: '8px',
+              border: 'none',
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: '0.9rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              background: activeTab === 'iam-overview' ? 'var(--accent-solid)' : 'transparent',
+              color: activeTab === 'iam-overview' ? '#f8fafc' : 'var(--text-secondary)',
+              transition: 'all 0.2s'
+            }}
+          >
+            <FaUserShield /> IAM Overview
           </button>
         </div>
       </div>
@@ -754,6 +797,20 @@ export const UserManagement: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB 4: KORGAN IAM USERS */}
+      {activeTab === 'iam-users' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Users...</div>}>
+          <KorganUsersAdmin />
+        </Suspense>
+      )}
+
+      {/* TAB 5: KORGAN IAM OVERVIEW */}
+      {activeTab === 'iam-overview' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Overview...</div>}>
+          <IamOverview />
+        </Suspense>
       )}
 
       {/* TAB 2: LINUX OS SYSTEM USERS */}
@@ -934,6 +991,20 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
+      {/* TAB 4: KORGAN IAM USERS */}
+      {activeTab === 'iam-users' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Users...</div>}>
+          <KorganUsersAdmin />
+        </Suspense>
+      )}
+
+      {/* TAB 5: KORGAN IAM OVERVIEW */}
+      {activeTab === 'iam-overview' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Overview...</div>}>
+          <IamOverview />
+        </Suspense>
+      )}
+
       {/* TAB 3: LINUX SYSTEM GROUPS */}
       {activeTab === 'groups' && (
         <div className="glass-panel" style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRadius: '12px', overflow: 'hidden' }}>
@@ -1029,6 +1100,20 @@ export const UserManagement: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB 4: KORGAN IAM USERS */}
+      {activeTab === 'iam-users' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Users...</div>}>
+          <KorganUsersAdmin />
+        </Suspense>
+      )}
+
+      {/* TAB 5: KORGAN IAM OVERVIEW */}
+      {activeTab === 'iam-overview' && (
+        <Suspense fallback={<div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading IAM Overview...</div>}>
+          <IamOverview />
+        </Suspense>
       )}
 
       {/* CREATE PANEL USER MODAL */}

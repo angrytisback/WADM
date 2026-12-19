@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { FaCloud, FaSyncAlt } from 'react-icons/fa';
+import { useCallback, useEffect, useId, useState } from 'react';
+import type { FormEvent } from 'react';
+import { FaCloud, FaExternalLinkAlt, FaServer, FaSyncAlt } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import { useModal } from '../context/ModalContext';
 import {
     DnsApiError,
+    connectProvider,
     disconnectCloudflare,
+    disconnectProvider,
     getProviders,
     getRecords,
     getZones,
@@ -12,9 +15,79 @@ import {
 import type { DnsRecordView, DnsZone } from '../api/dns';
 import CloudflareConnectForm from './CloudflareConnectForm';
 
+type ProviderId = 'cloudflare' | 'hetzner';
+
+const HETZNER_TOKEN_PAGE = 'https://dns.hetzner.com/settings/api-token';
+
+function providerLabel(provider: string): string {
+    return provider === 'hetzner' ? 'Hetzner DNS' : 'Cloudflare';
+}
+
 function describeError(err: unknown): { message: string; fix?: string } {
     if (err instanceof DnsApiError) return { message: err.message, fix: err.fix };
     return { message: 'Could not reach the WADM server' };
+}
+
+interface HetznerConnectFormProps {
+    onConnected: (zones: DnsZone[]) => void;
+    onError: (err: unknown) => void;
+    onStart?: () => void;
+}
+
+function HetznerConnectForm({ onConnected, onError, onStart }: HetznerConnectFormProps) {
+    const tokenId = useId();
+    const [token, setToken] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const submit = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!token.trim()) return;
+        setBusy(true);
+        onStart?.();
+        try {
+            const result = await connectProvider('hetzner', token.trim());
+            setToken('');
+            onConnected(result.zones);
+        } catch (err) {
+            onError(err);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <form
+            onSubmit={submit}
+            className="glass-panel"
+            style={{ padding: '1.75rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', gap: '1rem', maxWidth: '640px' }}
+        >
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '1.2rem' }}>
+                <FaServer /> Connect Hetzner DNS
+            </h2>
+            <p style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Connect once and WADM can manage DNS records on your Hetzner DNS zones. Create an API token
+                in the Hetzner DNS Console with access to the domains you want WADM to manage.
+            </p>
+            <a href={HETZNER_TOKEN_PAGE} target="_blank" rel="noreferrer noopener" style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
+                Create a token in Hetzner DNS <FaExternalLinkAlt size={12} />
+            </a>
+            <label htmlFor={tokenId} style={{ fontWeight: 600 }}>
+                API token
+            </label>
+            <input
+                id={tokenId}
+                className="input-field"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={busy || !token.trim()}>
+                {busy ? 'Connecting...' : 'Connect'}
+            </button>
+        </form>
+    );
 }
 
 export default function DnsManagement() {
@@ -22,12 +95,15 @@ export default function DnsManagement() {
     const { confirm } = useModal();
 
     const [loading, setLoading] = useState(true);
-    const [connected, setConnected] = useState(false);
+    const [connectedProvider, setConnectedProvider] = useState<string | null>(null);
+    const [selectedProvider, setSelectedProvider] = useState<ProviderId>('cloudflare');
     const [zones, setZones] = useState<DnsZone[]>([]);
     const [zoneId, setZoneId] = useState<string>('');
     const [records, setRecords] = useState<DnsRecordView[]>([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ message: string; fix?: string } | null>(null);
+
+    const connected = connectedProvider !== null;
 
     const loadZones = useCallback(async () => {
         const list = await getZones();
@@ -40,10 +116,10 @@ export default function DnsManagement() {
         (async () => {
             try {
                 const providers = await getProviders();
-                const isConnected = providers.some((p) => p.provider === 'cloudflare' && p.connected);
+                const active = providers.find((p) => p.connected)?.provider ?? null;
                 if (cancelled) return;
-                setConnected(isConnected);
-                if (isConnected) await loadZones();
+                setConnectedProvider(active);
+                if (active) await loadZones();
             } catch (err) {
                 if (!cancelled) setError(describeError(err));
             } finally {
@@ -73,23 +149,35 @@ export default function DnsManagement() {
         };
     }, [connected, zoneId]);
 
+    const handleConnected = (provider: ProviderId, list: DnsZone[]) => {
+        setZones(list);
+        setZoneId(list[0]?.id ?? '');
+        setConnectedProvider(provider);
+        addToast(`${providerLabel(provider)} connected`, 'success');
+    };
+
     const handleDisconnect = async () => {
+        if (!connectedProvider) return;
+        const label = providerLabel(connectedProvider);
         const ok = await confirm({
-            title: 'Disconnect Cloudflare',
-            message:
-                'WADM will forget the API token. DNS records that WADM already created stay in Cloudflare.',
-            confirmText: 'Disconnect Cloudflare',
+            title: `Disconnect ${label}`,
+            message: `WADM will forget the API token. DNS records that WADM already created stay in ${label}.`,
+            confirmText: `Disconnect ${label}`,
             type: 'danger',
         });
         if (!ok) return;
         setBusy(true);
         try {
-            await disconnectCloudflare();
-            setConnected(false);
+            if (connectedProvider === 'cloudflare') {
+                await disconnectCloudflare();
+            } else {
+                await disconnectProvider(connectedProvider);
+            }
+            setConnectedProvider(null);
             setZones([]);
             setRecords([]);
             setZoneId('');
-            addToast('Cloudflare disconnected', 'success');
+            addToast(`${label} disconnected`, 'success');
         } catch (err) {
             setError(describeError(err));
         } finally {
@@ -119,21 +207,51 @@ export default function DnsManagement() {
             )}
 
             {!connected ? (
-                <CloudflareConnectForm
-                    onStart={() => setError(null)}
-                    onError={(err) => setError(describeError(err))}
-                    onConnected={(list) => {
-                        setZones(list);
-                        setZoneId(list[0]?.id ?? '');
-                        setConnected(true);
-                        addToast('Cloudflare connected', 'success');
-                    }}
-                />
+                <>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            className={`btn ${selectedProvider === 'cloudflare' ? 'btn-primary' : 'btn-secondary'}`}
+                            aria-pressed={selectedProvider === 'cloudflare'}
+                            onClick={() => {
+                                setError(null);
+                                setSelectedProvider('cloudflare');
+                            }}
+                        >
+                            Cloudflare
+                        </button>
+                        <button
+                            type="button"
+                            className={`btn ${selectedProvider === 'hetzner' ? 'btn-primary' : 'btn-secondary'}`}
+                            aria-pressed={selectedProvider === 'hetzner'}
+                            onClick={() => {
+                                setError(null);
+                                setSelectedProvider('hetzner');
+                            }}
+                        >
+                            Hetzner DNS
+                        </button>
+                    </div>
+
+                    {selectedProvider === 'cloudflare' ? (
+                        <CloudflareConnectForm
+                            onStart={() => setError(null)}
+                            onError={(err) => setError(describeError(err))}
+                            onConnected={(list) => handleConnected('cloudflare', list)}
+                        />
+                    ) : (
+                        <HetznerConnectForm
+                            onStart={() => setError(null)}
+                            onError={(err) => setError(describeError(err))}
+                            onConnected={(list) => handleConnected('hetzner', list)}
+                        />
+                    )}
+                </>
             ) : (
                 <>
                     <div className="glass-panel" style={{ padding: '1.25rem 1.5rem', borderRadius: '16px', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                        <FaCloud />
-                        <strong>Cloudflare connected</strong>
+                        {connectedProvider === 'hetzner' ? <FaServer /> : <FaCloud />}
+                        <strong>{providerLabel(connectedProvider)} connected</strong>
                         <select
                             aria-label="Domain"
                             className="input-field"

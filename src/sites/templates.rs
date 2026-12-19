@@ -5,6 +5,7 @@
 use super::catalog::{nginx_image, php_fpm_image};
 use super::{RuntimeKind, Site};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// In-container document root shared by the Nginx and PHP-FPM containers.
 pub const CONTAINER_DOCROOT: &str = "/var/www/html";
@@ -117,11 +118,14 @@ pub fn fpm_pool_conf(site: &Site) -> String {
 /// Nginx `default.conf` for the site. `custom` is an already-validated extra snippet that is
 /// placed inside the `server` block.
 pub fn nginx_conf(site: &Site, custom: Option<&str>) -> String {
+    let mut names = vec![site.domain.as_str()];
+    names.extend(site.aliases.iter().map(String::as_str));
+    let server_names = names.join(" ");
     let mut conf = format!(
         "# Managed by WADM - changes made here are overwritten.\n\
          server {{\n\
          \x20   listen 80;\n\
-         \x20   server_name {domain};\n\
+         \x20   server_name {server_names};\n\
          \x20   root {root};\n\
          \x20   index index.php index.html index.htm;\n\
          \x20   server_tokens off;\n\
@@ -140,7 +144,7 @@ pub fn nginx_conf(site: &Site, custom: Option<&str>) -> String {
          \x20       access_log off;\n\
          \x20   }}\n\
          \n",
-        domain = site.domain,
+        server_names = server_names,
         root = CONTAINER_DOCROOT,
     );
 
@@ -178,6 +182,148 @@ pub fn nginx_conf(site: &Site, custom: Option<&str>) -> String {
     }
     conf.push_str("}\n");
     conf
+}
+
+/// Standalone host `nginx.conf` for a site served directly by the host Nginx binary.
+/// `custom` is an already-validated extra snippet placed inside the `server` block.
+pub fn host_nginx_conf(site: &Site, site_dir: &Path, custom: Option<&str>) -> String {
+    let mut names = vec![site.domain.as_str()];
+    names.extend(site.aliases.iter().map(String::as_str));
+    let server_names = names.join(" ");
+
+    let pid_file = site_dir.join("run/nginx.pid");
+    let error_log = site_dir.join("logs/error.log");
+    let access_log = site_dir.join("logs/access.log");
+    let body_temp = site_dir.join("run/body");
+    let proxy_temp = site_dir.join("run/proxy");
+    let fastcgi_temp = site_dir.join("run/fastcgi");
+    let docroot = site_dir.join("public");
+    let fpm_sock = site_dir.join("run/php-fpm.sock");
+
+    let mut conf = format!(
+        "# Managed by WADM - changes made here are overwritten.\n\
+         pid {pid};\n\
+         error_log {error_log};\n\
+         \n\
+         events {{\n\
+         \x20   worker_connections 512;\n\
+         }}\n\
+         \n\
+         http {{\n\
+         \x20   include /etc/nginx/mime.types;\n\
+         \x20   default_type application/octet-stream;\n\
+         \x20   access_log {access_log};\n\
+         \x20   client_body_temp_path {body_temp};\n\
+         \x20   proxy_temp_path {proxy_temp};\n\
+         \x20   fastcgi_temp_path {fastcgi_temp};\n\
+         \n\
+         \x20   server {{\n\
+         \x20       listen 127.0.0.1:{port};\n\
+         \x20       server_name {server_names};\n\
+         \x20       root {docroot};\n\
+         \x20       index index.php index.html index.htm;\n\
+         \x20       server_tokens off;\n\
+         \x20       client_max_body_size 64m;\n\
+         \n\
+         \x20       add_header X-Content-Type-Options \"nosniff\" always;\n\
+         \x20       add_header X-Frame-Options \"SAMEORIGIN\" always;\n\
+         \x20       add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;\n\
+         \n\
+         \x20       location ~ /\\.(?!well-known) {{\n\
+         \x20           deny all;\n\
+         \x20       }}\n\
+         \n\
+         \x20       location ~* \\.(?:css|js|jpg|jpeg|gif|png|svg|ico|webp|woff2?)$ {{\n\
+         \x20           expires 7d;\n\
+         \x20           access_log off;\n\
+         \x20       }}\n\
+         \n",
+        pid = pid_file.display(),
+        error_log = error_log.display(),
+        access_log = access_log.display(),
+        body_temp = body_temp.display(),
+        proxy_temp = proxy_temp.display(),
+        fastcgi_temp = fastcgi_temp.display(),
+        port = site.local_port,
+        server_names = server_names,
+        docroot = docroot.display(),
+    );
+
+    match site.runtime_kind {
+        RuntimeKind::PhpNginx => conf.push_str(&format!(
+            "\x20       location / {{\n\
+             \x20           try_files $uri $uri/ /index.php?$query_string;\n\
+             \x20       }}\n\
+             \n\
+             \x20       location ~ \\.php$ {{\n\
+             \x20           try_files $uri =404;\n\
+             \x20           include /etc/nginx/fastcgi_params;\n\
+             \x20           fastcgi_pass unix:{sock};\n\
+             \x20           fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n\
+             \x20           fastcgi_read_timeout 300s;\n\
+             \x20       }}\n",
+            sock = fpm_sock.display(),
+        )),
+        RuntimeKind::Static => conf.push_str(
+            "\x20       location / {\n\
+             \x20           try_files $uri $uri/ /index.html =404;\n\
+             \x20       }\n",
+        ),
+    }
+
+    if let Some(extra) = custom.map(str::trim).filter(|c| !c.is_empty()) {
+        conf.push_str("\n        # Custom rules\n");
+        for line in extra.lines() {
+            conf.push_str("        ");
+            conf.push_str(line.trim_end());
+            conf.push('\n');
+        }
+    }
+    conf.push_str("    }\n}\n");
+    conf
+}
+
+/// Standalone host `php-fpm` configuration for a per-site Unix-socket pool.
+pub fn host_fpm_pool_conf(site: &Site, site_dir: &Path, settings: &PhpSettings) -> String {
+    let (_, php_mb) = memory_split(site);
+    let pid_file = site_dir.join("run/php-fpm.pid");
+    let err_log = site_dir.join("logs/php-fpm.log");
+    let sock_file = site_dir.join("run/php-fpm.sock");
+    let display_errors = if settings.display_errors { "on" } else { "off" };
+
+    format!(
+        "; Managed by WADM - changes made here are overwritten.\n\
+         [global]\n\
+         pid = {pid}\n\
+         error_log = {err_log}\n\
+         daemonize = yes\n\
+         \n\
+         [www]\n\
+         listen = {sock}\n\
+         pm = ondemand\n\
+         pm.max_children = {max_children}\n\
+         pm.process_idle_timeout = 10s\n\
+         pm.max_requests = 500\n\
+         catch_workers_output = yes\n\
+         clear_env = yes\n\
+         php_admin_value[memory_limit] = {mem}\n\
+         php_admin_value[upload_max_filesize] = {upload}\n\
+         php_admin_value[post_max_size] = {post}\n\
+         php_admin_value[max_execution_time] = {exec_time}\n\
+         php_admin_flag[display_errors] = {display_errors}\n\
+         php_admin_flag[expose_php] = off\n\
+         php_admin_flag[log_errors] = on\n\
+         php_admin_value[error_log] = {err_log}\n",
+        pid = pid_file.display(),
+        err_log = err_log.display(),
+        sock = sock_file.display(),
+        max_children = php_max_children(php_mb),
+        mem = settings.memory_limit,
+        upload = settings.upload_max_filesize,
+        post = settings.post_max_size,
+        exec_time = settings.max_execution_time,
+        display_errors = display_errors,
+    )
 }
 
 fn cap_block() -> &'static str {
@@ -289,6 +435,7 @@ mod tests {
         Site {
             id: new_site_id(),
             domain: "example.com".into(),
+            aliases: Vec::new(),
             runtime_kind: kind,
             nginx_version: "1.26".into(),
             php_version: (kind == RuntimeKind::PhpNginx).then(|| "8.3".to_string()),
@@ -406,5 +553,13 @@ mod tests {
         let (name, body) = placeholder_page(&site(RuntimeKind::PhpNginx));
         assert_eq!(name, "index.php");
         assert!(body.contains("example.com"));
+    }
+
+    #[test]
+    fn nginx_conf_renders_aliases_in_server_name() {
+        let mut s = site(RuntimeKind::Static);
+        s.aliases = vec!["www.example.com".into(), "shop.example.com".into()];
+        let conf = nginx_conf(&s, None);
+        assert!(conf.contains("server_name example.com www.example.com shop.example.com;"));
     }
 }

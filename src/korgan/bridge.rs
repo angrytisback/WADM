@@ -265,6 +265,13 @@ pub async fn forward_to_korgan(
         .extensions_mut()
         .insert(axum::extract::ConnectInfo(peer));
 
+    let req_path = req.path().to_string();
+    let is_mutating = matches!(req.method().as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+    let is_user_or_iam_mutation = is_mutating
+        && (req_path.starts_with("/api/v1/admin/")
+            || req_path.starts_with("/api/v1/users/")
+            || req_path == "/api/v1/auth/register");
+
     let axum_res = match bridge.router.clone().oneshot(axum_req).await {
         Ok(res) => res,
         Err(infallible) => match infallible {},
@@ -273,6 +280,10 @@ pub async fn forward_to_korgan(
     let (parts, axum_body) = axum_res.into_parts();
     let status =
         StatusCode::from_u16(parts.status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+
+    if is_user_or_iam_mutation && status.is_success() {
+        crate::bump_auth_cache_epoch();
+    }
 
     let mut builder = HttpResponse::build(status);
     for (name, value) in parts.headers.iter() {

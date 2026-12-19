@@ -111,7 +111,7 @@ impl ClusterDatabase {
         token: &str,
         expires_at: DateTime<Utc>,
     ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO node_join_tokens (token, expires_at, used) VALUES (?1, ?2, 0)",
             params![token, expires_at.to_rfc3339()],
@@ -120,7 +120,7 @@ impl ClusterDatabase {
     }
 
     pub fn validate_and_consume_join_token(&self, token: &str) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt =
             conn.prepare("SELECT expires_at, used FROM node_join_tokens WHERE token = ?1")?;
         let mut rows = stmt.query(params![token])?;
@@ -154,7 +154,7 @@ impl ClusterDatabase {
     /// Read-only variant of [`Self::validate_and_consume_join_token`]: reports whether
     /// the token could still be used to join, without consuming it.
     pub fn is_join_token_valid(&self, token: &str) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt =
             conn.prepare("SELECT expires_at, used FROM node_join_tokens WHERE token = ?1")?;
         let mut rows = stmt.query(params![token])?;
@@ -182,7 +182,7 @@ impl ClusterDatabase {
         version: &str,
         specs: &str,
     ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "UPDATE nodes SET name = ?1, hostname = ?2, ip_address = ?3, version = ?4,
@@ -203,7 +203,7 @@ impl ClusterDatabase {
         version: &str,
         specs: &str,
     ) -> Result<Node, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let now = Utc::now().to_rfc3339();
 
         let id = if let Some(existing_id) = node_id {
@@ -267,7 +267,7 @@ impl ClusterDatabase {
         &self,
         auth_token_hash: &str,
     ) -> Result<Option<Node>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, name, hostname, ip_address, status, auth_token, version, specs, last_heartbeat, created_at
              FROM nodes WHERE auth_token = ?1",
@@ -293,7 +293,7 @@ impl ClusterDatabase {
     }
 
     pub fn get_node(&self, id: &str) -> Result<Option<Node>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, name, hostname, ip_address, status, auth_token, version, specs, last_heartbeat, created_at
              FROM nodes WHERE id = ?1",
@@ -319,7 +319,7 @@ impl ClusterDatabase {
     }
 
     pub fn list_nodes(&self) -> Result<Vec<Node>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, name, hostname, ip_address, status, auth_token, version, specs, last_heartbeat, created_at
              FROM nodes ORDER BY created_at ASC",
@@ -353,7 +353,7 @@ impl ClusterDatabase {
         specs: Option<&str>,
         version: Option<&str>,
     ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let now = Utc::now().to_rfc3339();
 
         if let (Some(s), Some(v)) = (specs, version) {
@@ -381,7 +381,7 @@ impl ClusterDatabase {
     }
 
     pub fn update_status(&self, id: &str, status: &str) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE nodes SET status = ?1 WHERE id = ?2",
             params![status, id],
@@ -393,7 +393,7 @@ impl ClusterDatabase {
         &self,
         threshold_seconds: i64,
     ) -> Result<Vec<String>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt =
             conn.prepare("SELECT id, last_heartbeat FROM nodes WHERE status = 'online'")?;
         let rows = stmt.query_map([], |row| {
@@ -434,7 +434,7 @@ impl ClusterDatabase {
     }
 
     pub fn delete_node(&self, id: &str) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let count = conn.execute("DELETE FROM nodes WHERE id = ?1", params![id])?;
         Ok(count > 0)
     }

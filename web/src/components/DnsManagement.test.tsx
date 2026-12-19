@@ -12,6 +12,8 @@ vi.mock('../api/dns', async (importOriginal) => ({
   getProviders: vi.fn(),
   connectCloudflare: vi.fn(),
   disconnectCloudflare: vi.fn(),
+  connectProvider: vi.fn(),
+  disconnectProvider: vi.fn(),
   getZones: vi.fn(),
   getRecords: vi.fn(),
 }));
@@ -100,6 +102,43 @@ describe('DnsManagement', () => {
     await userEvent.click(screen.getByRole('button', { name: /disconnect/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect Cloudflare' }));
     await waitFor(() => expect(api.disconnectCloudflare).toHaveBeenCalledTimes(1));
+    expect(await screen.findByLabelText(/api token/i)).toBeInTheDocument();
+  });
+
+  it('switches to Hetzner DNS and connects using connectProvider', async () => {
+    api.getProviders.mockResolvedValue([
+      { provider: 'cloudflare', connected: false },
+      { provider: 'hetzner', connected: false },
+    ]);
+    api.connectProvider.mockResolvedValue({ zones: [zone] });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Hetzner DNS' }));
+    expect(screen.getByText(/Connect Hetzner DNS/i)).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: /create a token/i });
+    expect(link).toHaveAttribute('href', 'https://dns.hetzner.com/settings/api-token');
+
+    await userEvent.type(screen.getByLabelText(/api token/i), 'hz-secret-token');
+    await userEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+
+    expect(api.connectProvider).toHaveBeenCalledWith('hetzner', 'hz-secret-token');
+    expect(await screen.findByText('Hetzner DNS connected')).toBeInTheDocument();
+    expect(screen.getByText('example.com')).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain('hz-secret-token');
+  });
+
+  it('shows Hetzner DNS when connected and disconnects using disconnectProvider', async () => {
+    api.getProviders.mockResolvedValue([
+      { provider: 'cloudflare', connected: false },
+      { provider: 'hetzner', connected: true },
+    ]);
+    api.disconnectProvider.mockResolvedValue({ status: 'disconnected' });
+    renderPage();
+
+    expect(await screen.findByText('Hetzner DNS connected')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /disconnect/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Disconnect Hetzner DNS' }));
+    await waitFor(() => expect(api.disconnectProvider).toHaveBeenCalledWith('hetzner'));
     expect(await screen.findByLabelText(/api token/i)).toBeInTheDocument();
   });
 });

@@ -37,8 +37,16 @@ wadm ALL=(root) NOPASSWD: /usr/bin/docker compose *
 
 # UFW firewall management
 wadm ALL=(root) NOPASSWD: /usr/sbin/ufw status *, /sbin/ufw status *
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw enable, /sbin/ufw enable, /usr/sbin/ufw --force enable, /sbin/ufw --force enable
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw disable, /sbin/ufw disable
 wadm ALL=(root) NOPASSWD: /usr/sbin/ufw allow *, /sbin/ufw allow *
-wadm ALL=(root) NOPASSWD: /usr/sbin/ufw delete *, /sbin/ufw delete *
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw deny *, /sbin/ufw deny *
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw limit *, /sbin/ufw limit *
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw reject *, /sbin/ufw reject *
+wadm ALL=(root) NOPASSWD: /usr/sbin/ufw delete *, /sbin/ufw delete *, /usr/sbin/ufw --force delete *, /sbin/ufw --force delete *
+
+# nftables firewall management (NftablesDriver)
+wadm ALL=(root) NOPASSWD: /usr/sbin/nft *, /sbin/nft *
 
 # S.M.A.R.T. disk health queries (read-only, no disk modification)
 wadm ALL=(root) NOPASSWD: /usr/sbin/smartctl -a *, /sbin/smartctl -a *
@@ -63,6 +71,16 @@ wadm ALL=(root) NOPASSWD: /sbin/reboot, /usr/sbin/reboot, /bin/reboot
 wadm ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get -y install *, /usr/bin/apt-get -y upgrade, /usr/bin/apt-get -y remove *, /usr/bin/apt-get clean, /usr/bin/apt-get autoclean
 wadm ALL=(root) NOPASSWD: /usr/bin/dnf check-update, /usr/bin/dnf -y install *, /usr/bin/dnf -y upgrade, /usr/bin/dnf -y remove *, /usr/bin/dnf clean all
 wadm ALL=(root) NOPASSWD: /usr/bin/pacman -Sy, /usr/bin/pacman -S --noconfirm *, /usr/bin/pacman -Syu --noconfirm, /usr/bin/pacman -R --noconfirm *, /usr/bin/pacman -Sc --noconfirm
+wadm ALL=(root) NOPASSWD: /usr/bin/zypper refresh, /usr/bin/zypper --non-interactive install *, /usr/bin/zypper --non-interactive update*, /usr/bin/zypper --non-interactive remove *, /usr/bin/zypper clean --all
+wadm ALL=(root) NOPASSWD: /sbin/apk update, /sbin/apk add *, /sbin/apk upgrade, /sbin/apk upgrade *, /sbin/apk del *
+
+# OS user and group management (/api/system/users and /api/system/groups)
+wadm ALL=(root) NOPASSWD: /usr/sbin/useradd *, /sbin/useradd *
+wadm ALL=(root) NOPASSWD: /usr/sbin/usermod *, /sbin/usermod *
+wadm ALL=(root) NOPASSWD: /usr/sbin/userdel *, /sbin/userdel *
+wadm ALL=(root) NOPASSWD: /usr/sbin/groupadd *, /sbin/groupadd *
+wadm ALL=(root) NOPASSWD: /usr/sbin/groupdel *, /sbin/groupdel *
+wadm ALL=(root) NOPASSWD: /usr/sbin/chpasswd, /sbin/chpasswd
 
 # DNS resolver diagnostics
 wadm ALL=(root) NOPASSWD: /usr/bin/resolvectl statistics, /usr/bin/systemd-resolve --statistics

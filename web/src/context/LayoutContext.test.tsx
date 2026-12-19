@@ -25,7 +25,7 @@ function Probe() {
       <button onClick={() => l.toggleHideNavItem('dashboard')}>hide-dashboard</button>
       <button onClick={() => l.toggleHideNavItem('usage')}>hide-usage</button>
       <button onClick={() => l.togglePinNavItem('docker')}>pin-docker</button>
-      <button onClick={() => l.moveWidget('system-health', 0)}>move-widget</button>
+      <button onClick={() => l.moveWidget('sites-overview', 0)}>move-widget</button>
       <button onClick={() => l.resetLayout()}>reset</button>
     </div>
   );
@@ -62,9 +62,9 @@ describe('LayoutProvider', () => {
   });
 
   it('reconciles with the server copy', async () => {
-    mockFetch({ dashboard_widgets: ['system-health'] });
+    mockFetch({ dashboard_widgets: ['sites-overview'] });
     render(<LayoutProvider><Probe /></LayoutProvider>);
-    await waitFor(() => expect(screen.getByTestId('widgets').textContent?.startsWith('system-health')).toBe(true));
+    await waitFor(() => expect(screen.getByTestId('widgets').textContent?.startsWith('sites-overview')).toBe(true));
   });
 
   it('reorders, persists locally and debounces a PUT', async () => {

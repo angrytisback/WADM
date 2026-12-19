@@ -3,6 +3,7 @@
 use super::cloudflare::CloudflareProvider;
 use super::credentials::CredentialCipher;
 use super::db::DnsDatabase;
+use super::hetzner::HetznerDnsProvider;
 use super::planner::{self, PlanAction};
 use super::plans::{ItemState, PlanKind, PlanStatus, StoredItem, StoredPlan};
 use super::verify::{self, Check, DohClient, DEFAULT_DOH_BASE};
@@ -18,10 +19,13 @@ use std::time::Duration;
 /// Container name of the App Store `mailserver` template.
 pub const MAIL_CONTAINER: &str = "mailserver";
 pub const CLOUDFLARE: &str = "cloudflare";
+pub const HETZNER: &str = "hetzner";
+pub const SUPPORTED_PROVIDERS: &[&str] = &[CLOUDFLARE, HETZNER];
 
 pub struct DnsService {
     pub(crate) db: Arc<DnsDatabase>,
     base_url_override: Option<String>,
+    hetzner_base_url_override: Option<String>,
     retry_delays: Option<Vec<Duration>>,
     plan_ttl: Duration,
     runtime: Arc<dyn ContainerRuntime>,
@@ -33,6 +37,7 @@ pub struct DnsService {
 #[derive(Clone)]
 pub struct DnsServiceOptions {
     pub base_url_override: Option<String>,
+    pub hetzner_base_url_override: Option<String>,
     pub retry_delays: Option<Vec<Duration>>,
     pub plan_ttl: Duration,
     /// How container commands run; `None` uses the docker CLI.
@@ -45,6 +50,7 @@ impl Default for DnsServiceOptions {
     fn default() -> Self {
         Self {
             base_url_override: None,
+            hetzner_base_url_override: None,
             retry_delays: None,
             plan_ttl: Duration::from_secs(30 * 60),
             runtime: None,
@@ -73,6 +79,7 @@ impl DnsService {
         Arc::new(Self {
             db,
             base_url_override: options.base_url_override,
+            hetzner_base_url_override: options.hetzner_base_url_override,
             retry_delays: options.retry_delays,
             plan_ttl: options.plan_ttl,
             runtime: options.runtime.unwrap_or_else(|| Arc::new(DockerCli)),
@@ -160,8 +167,12 @@ impl DnsService {
             .filter(|z| in_zone(&name, &z.name))
             .max_by_key(|z| z.name.len())
             .ok_or_else(|| {
+                let label = match self.connected_provider() {
+                    Some(HETZNER) => "Hetzner DNS",
+                    _ => "Cloudflare",
+                };
                 DnsError::Invalid(format!(
-                    "none of the connected Cloudflare domains covers '{name}'"
+                    "none of the connected {label} domains covers '{name}'"
                 ))
             })?;
         Ok((provider, zone))
@@ -626,11 +637,26 @@ impl DnsService {
         Ok(service)
     }
 
-    pub fn is_connected(&self) -> bool {
-        self.db.has_token(CLOUDFLARE)
+    /// The currently connected DNS provider identifier, if any.
+    pub fn connected_provider(&self) -> Option<&'static str> {
+        if self.db.has_token(CLOUDFLARE) {
+            Some(CLOUDFLARE)
+        } else if self.db.has_token(HETZNER) {
+            Some(HETZNER)
+        } else {
+            None
+        }
     }
 
-    fn build_provider(&self, token: &str) -> CloudflareProvider {
+    pub fn is_connected(&self) -> bool {
+        self.connected_provider().is_some()
+    }
+
+    pub fn is_provider_connected(&self, provider: &str) -> bool {
+        self.db.has_token(provider)
+    }
+
+    fn build_cloudflare(&self, token: &str) -> CloudflareProvider {
         let base = self
             .base_url_override
             .clone()
@@ -642,18 +668,55 @@ impl DnsService {
         }
     }
 
-    /// The provider for the stored token; `Unauthorized` when none is stored.
-    pub async fn provider(&self) -> Result<Arc<dyn DnsProvider>, DnsError> {
-        let token = self
-            .db
-            .get_token(CLOUDFLARE)
-            .map_err(|_| DnsError::Upstream("the stored credential cannot be read".into()))?
-            .ok_or(DnsError::Unauthorized)?;
-        Ok(Arc::new(self.build_provider(&token)))
+    fn build_hetzner(&self, token: &str) -> HetznerDnsProvider {
+        let base = self
+            .hetzner_base_url_override
+            .clone()
+            .unwrap_or_else(HetznerDnsProvider::default_base_url);
+        let provider = HetznerDnsProvider::new(&base, token);
+        match &self.retry_delays {
+            Some(delays) => provider.with_retry_delays(delays.clone()),
+            None => provider,
+        }
     }
 
-    /// Verifies `token` and stores it only when it can edit at least one zone.
-    pub async fn connect(&self, token: &str) -> Result<Vec<Zone>, DnsError> {
+    fn build_provider_for(
+        &self,
+        provider: &str,
+        token: &str,
+    ) -> Result<Arc<dyn DnsProvider>, DnsError> {
+        match provider {
+            CLOUDFLARE => Ok(Arc::new(self.build_cloudflare(token))),
+            HETZNER => Ok(Arc::new(self.build_hetzner(token))),
+            _ => Err(DnsError::NotFound(format!(
+                "unknown DNS provider '{provider}'"
+            ))),
+        }
+    }
+
+    /// The provider for the stored token; `Unauthorized` when none is stored.
+    pub async fn provider(&self) -> Result<Arc<dyn DnsProvider>, DnsError> {
+        let active = self.connected_provider().ok_or(DnsError::Unauthorized)?;
+        let token = self
+            .db
+            .get_token(active)
+            .map_err(|_| DnsError::Upstream("the stored credential cannot be read".into()))?
+            .ok_or(DnsError::Unauthorized)?;
+        self.build_provider_for(active, &token)
+    }
+
+    /// Verifies `token` against `provider`, stores it, and clears any other
+    /// supported provider's token so a single active provider owns DNS operations.
+    pub async fn connect_provider(
+        &self,
+        provider: &str,
+        token: &str,
+    ) -> Result<Vec<Zone>, DnsError> {
+        if !SUPPORTED_PROVIDERS.contains(&provider) {
+            return Err(DnsError::NotFound(format!(
+                "unknown DNS provider '{provider}'"
+            )));
+        }
         let token = token.trim();
         let well_formed =
             !token.is_empty() && token.len() <= 512 && token.bytes().all(|b| b.is_ascii_graphic());
@@ -663,17 +726,46 @@ impl DnsService {
                     .into(),
             ));
         }
-        let zones = self.build_provider(token).verify_token().await?;
+        let zones = self
+            .build_provider_for(provider, token)?
+            .verify_token()
+            .await?;
         self.db
-            .set_token(CLOUDFLARE, token)
+            .set_token(provider, token)
             .map_err(|_| DnsError::Upstream("could not store the credential".into()))?;
+        for &other in SUPPORTED_PROVIDERS {
+            if other != provider {
+                self.db.delete_token(other).map_err(|_| {
+                    DnsError::Upstream("could not remove the previous credential".into())
+                })?;
+            }
+        }
         Ok(zones)
     }
 
-    pub fn disconnect(&self) -> Result<(), DnsError> {
+    pub fn disconnect_provider(&self, provider: &str) -> Result<(), DnsError> {
+        if !SUPPORTED_PROVIDERS.contains(&provider) {
+            return Err(DnsError::NotFound(format!(
+                "unknown DNS provider '{provider}'"
+            )));
+        }
         self.db
-            .delete_token(CLOUDFLARE)
+            .delete_token(provider)
             .map_err(|_| DnsError::Upstream("could not remove the credential".into()))
+    }
+
+    /// Verifies `token` and stores it only when it can edit at least one zone.
+    pub async fn connect(&self, token: &str) -> Result<Vec<Zone>, DnsError> {
+        self.connect_provider(CLOUDFLARE, token).await
+    }
+
+    pub fn disconnect(&self) -> Result<(), DnsError> {
+        for &provider in SUPPORTED_PROVIDERS {
+            self.db
+                .delete_token(provider)
+                .map_err(|_| DnsError::Upstream("could not remove the credential".into()))?;
+        }
+        Ok(())
     }
 }
 
