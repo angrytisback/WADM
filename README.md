@@ -11,6 +11,25 @@ WADM is a lightweight, high-performance, single-binary Linux server administrati
 
 The platform requires zero external runtimes (no Python, Node.js, or JVM). All telemetry is sourced directly from Linux kernel virtual filesystems (`/proc`, `/sys`) and the Docker Unix domain socket. Typical idle memory footprint remains below 40 MB.
 
+<p align="center">
+  <img src="assets/screenshots/dashboard.png" alt="WADM dashboard with live CPU, RAM, swap and network gauges" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/appstore.png" alt="App Store with one-click, reverse-proxied applications"><p align="center"><b>App Store</b>: one-click apps behind the internal reverse proxy</p></td>
+    <td width="50%"><img src="assets/screenshots/usage.png" alt="System Usage charts for CPU, memory, temperature and network"><p align="center"><b>System Usage</b>: live kernel telemetry</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/files.png" alt="File Explorer with permissions, upload and trash"><p align="center"><b>File Explorer</b>: browse, upload, edit, restore from trash</p></td>
+    <td width="50%"><img src="assets/screenshots/ssl.png" alt="SSL/TLS page with Let's Encrypt, custom and self-signed certificates"><p align="center"><b>SSL / TLS</b>: native Rustls with ACME and SNI certificates</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/login.png" alt="Sign-in page with mandatory TOTP"><p align="center"><b>Sign-in</b>: password plus mandatory TOTP</p></td>
+    <td width="50%" valign="middle"><p align="center"><i>Screenshots: WADM v0.99.0 running from the release container image.</i></p></td>
+  </tr>
+</table>
+
 ---
 
 ## Architecture
