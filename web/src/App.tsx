@@ -5,6 +5,7 @@ import Setup from './components/Setup';
 import Dashboard from './components/Dashboard';
 import SystemUsage from './components/SystemUsage';
 import { PluginContainer } from './components/PluginContainer';
+import { isValidPluginId } from './utils/pluginId';
 import type { PluginRuntimeInfo } from './types';
 import { DependencyModal } from './components/DependencyModal';
 import { DependencyWarning } from './components/DependencyWarning';
@@ -289,6 +290,9 @@ function MainContent() {
             }
             if (effectiveTab.startsWith('plugin-')) {
               const pluginId = effectiveTab.replace('plugin-', '');
+              if (!isValidPluginId(pluginId)) {
+                return <PluginsManagement onSelectPlugin={(id) => selectTab(`plugin-${id}`)} />;
+              }
               return <PluginContainer pluginId={pluginId} onBack={() => selectTab('plugins')} />;
             }
             switch (effectiveTab) {

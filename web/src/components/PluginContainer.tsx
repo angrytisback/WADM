@@ -12,6 +12,7 @@ import {
 } from 'react-icons/fa';
 import { useToast } from '../context/ToastContext';
 import type { PluginRuntimeInfo, PluginRpcResponse } from '../types';
+import { pluginApiPath } from '../utils/pluginId';
 
 interface PluginContainerProps {
   pluginId: string;
@@ -43,7 +44,7 @@ export const PluginContainer: React.FC<PluginContainerProps> = ({ pluginId, onBa
 
   const fetchPluginInfo = useCallback(async () => {
     try {
-      const res = await fetch(`/api/plugins/${pluginId}`);
+      const res = await fetch(`${pluginApiPath(pluginId)}`);
       if (res.ok) {
         const data: PluginRuntimeInfo = await res.json();
         setPluginInfo(data);
@@ -63,7 +64,7 @@ export const PluginContainer: React.FC<PluginContainerProps> = ({ pluginId, onBa
 
   const handleStart = async () => {
     try {
-      const res = await fetch(`/api/plugins/${pluginId}/enable`, { method: 'POST' });
+      const res = await fetch(`${pluginApiPath(pluginId)}/enable`, { method: 'POST' });
       if (res.ok) {
         addToast(`Plugin '${pluginId}' started`, 'success');
         await fetchPluginInfo();
@@ -78,7 +79,7 @@ export const PluginContainer: React.FC<PluginContainerProps> = ({ pluginId, onBa
 
   const handleStop = async () => {
     try {
-      const res = await fetch(`/api/plugins/${pluginId}/disable`, { method: 'POST' });
+      const res = await fetch(`${pluginApiPath(pluginId)}/disable`, { method: 'POST' });
       if (res.ok) {
         addToast(`Plugin '${pluginId}' stopped`, 'info');
         await fetchPluginInfo();
@@ -93,7 +94,7 @@ export const PluginContainer: React.FC<PluginContainerProps> = ({ pluginId, onBa
 
   const handlePing = async () => {
     try {
-      const res = await fetch(`/api/plugins/${pluginId}/ping`, { method: 'POST' });
+      const res = await fetch(`${pluginApiPath(pluginId)}/ping`, { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
         setLatency(data.latency_ms);
@@ -131,7 +132,7 @@ export const PluginContainer: React.FC<PluginContainerProps> = ({ pluginId, onBa
         params: parsedParams
       };
 
-      const res = await fetch(`/api/plugins/${pluginId}/rpc`, {
+      const res = await fetch(`${pluginApiPath(pluginId)}/rpc`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
