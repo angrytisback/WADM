@@ -18,7 +18,7 @@ wadm/
 │   ├── main.rs                     # Entry point, CLI dispatch, dual-stack HTTP/Rustls server, CSP headers
 │   ├── lib.rs                      # Library crate exports & characterization tests
 │   ├── middleware.rs               # Dual-JWT auth middleware (WADM HS256 + Korgan EdDSA) & traversal guard
-│   ├── api/                        # Actix-Web REST & WebSocket controllers (apps, auth, cluster, db, files, firewall, jobs, logs, monitor, pkgmgr, plugins, services, ssl, system/, terminal)
+│   ├── api/                        # Actix-Web REST & WebSocket controllers (apps, auth, cluster, db, dns, files, firewall, jobs, logs, monitor, pkgmgr, plugins, services, sites, ssl, system/, terminal, ui)
 │   ├── apps/                       # App Store templates & manifest definitions (manifest.rs)
 │   ├── audit/                      # SQLite WAL audit logger
 │   ├── auth/                       # UserDatabase (SQLite), Argon2id, RBAC, extract_client_ip, startup purge
@@ -29,6 +29,7 @@ wadm/
 │   ├── korgan/                     # In-process Korgan integration (bridge, config, cors, admin_api, cli, lifecycle)
 │   ├── plugins/                    # Out-of-process UDS JSON-RPC 2.0 plugin supervisor & installer
 │   ├── proxy/                      # Embedded rust-embed asset server (mod.rs) & HTTP/WS reverse proxy (service.rs)
+│   ├── sites/                      # Per-site Nginx + PHP-FPM runtime orchestration (catalog, db, templates, config, container_driver)
 │   └── ssl/                        # Rustls TLS, self-signed rcgen, Let's Encrypt instant-acme & renewal
 ├── crates/
 │   └── korgan/                     # Korgan IAM — Rust 2024, Axum 0.8 (adapters -> application -> ports -> domain)
@@ -116,6 +117,7 @@ flowchart TD
 
 - `src/jobs/mod.rs` houses `JobDatabase`, `JobManager`, `JobTaskPayload`, and `JobLogEvent`, eliminating upward `src/ssl/renewal.rs -> src/api/jobs.rs` and `src/plugins/installer.rs -> src/api/jobs.rs` inversions (see [ADR-0004](adr/0004-modular-api-layer-boundaries.md)).
 - `src/dns/` is a provider-independent core (`DnsProvider` trait, pure planner, wizards, stored plans, DoH verification) with `cloudflare.rs` as its only provider; `src/ssl/dns01.rs` and `src/api/dns.rs` consume it, and apply/revert run as `JobManager` jobs (see [ADR-0008](adr/0008-dns-core-and-provider-credentials.md)).
+- `src/sites/` manages per-site web hosting behind a `SiteRuntimeDriver` trait (`container_driver.rs` provisions Alpine `nginx` + `php-fpm` `pm=ondemand` stacks on localhost ports and registers domain routes in `ProxyDatabase`); config edits validate `php.ini` / `nginx.conf` limits and roll back automatically if `nginx -t` fails (see [ADR-0009](adr/0009-per-site-runtimes-and-customizable-ui.md)).
 - `src/api/system/` decomposes system management into focused submodules (`cron.rs`, `hosts.rs`, `info.rs`, `power.rs`, `users.rs`, `mod.rs`) with blocking subprocess calls offloaded onto `tokio::task::spawn_blocking`.
 
 ---
@@ -143,7 +145,7 @@ Keys are generated automatically on first startup under `$WADM_DATA_DIR` with `0
 
 ### Background Workers
 
-- `JobManager` (`src/jobs/mod.rs`): Single-consumer Tokio task processing package updates, DB backups, App Store installs, ACME issuance (HTTP-01 or DNS-01), DNS plan apply/revert, and plugin installs/uninstalls, streaming output over `tokio::sync::broadcast` + SSE.
+- `JobManager` (`src/jobs/mod.rs`): Single-consumer Tokio task processing package updates, DB backups, App Store installs, site lifecycle/runtime switches (`SiteOp`), ACME issuance (HTTP-01 or DNS-01), DNS plan apply/revert, and plugin installs/uninstalls, streaming output over `tokio::sync::broadcast` + SSE.
 - `EventWorker` & `RetentionGcWorker` (`src/korgan/lifecycle.rs`): Run inside WADM's Tokio runtime and drain cleanly on `CancellationToken` shutdown.
 - Telemetry loop (`src/api/monitor.rs`), certificate renewal daemon (`src/ssl/renewal.rs`), and cluster heartbeat auditor (`src/cluster/hub.rs`).
 

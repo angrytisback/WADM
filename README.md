@@ -81,7 +81,7 @@ flowchart TD
 | Inbound Ports Required for Agents   | 0 (Outbound tunnel only)        | Requires SSH/Port  | Requires Port      |
 | Background Job Runner               | SQLite WAL + SSE Streaming      | None               | Background Cron    |
 | Native TLS & Let's Encrypt          | Built-in Rustls + Instant-ACME  | Requires Proxy     | OpenSSL scripts    |
-| One-click DNS & DNS-01 certificates | Cloudflare, preview + revert    | None               | None               |
+| One-click DNS & DNS-01 certificates | Cloudflare & Hetzner, preview + revert | None        | None               |
 | Multi-User RBAC & Audit Trail       | Built-in (Viewer/Op/Admin)      | PAM / OS users     | Webmin ACLs        |
 | Cross-Compilation Targets           | x86_64, aarch64                 | Distro packages    | Architecture indep |
 | Typical Idle Memory                 | < 40 MB                         | ~80 MB             | ~60 MB             |
@@ -264,7 +264,7 @@ The WADM binary runs under a dedicated `wadm` system user. Host operations (serv
 
 ## API Reference
 
-All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/api/auth/setup/init`, `/api/auth/setup/confirm`, and `/api/health`) require a valid WADM HS256 JWT or bridged Korgan EdDSA JWT. For the complete endpoint catalog—including all 34 `/api/v1/*` routes (+ 8 operational/docs routes = 42 bridged Korgan routes) and `/api/korgan/*` admin endpoints—see [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
+All WADM control plane routes (except `/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/auth/setup/init`, `/api/auth/setup/confirm`, `/api/health`, and `/api/cluster/tunnel`) require a valid WADM HS256 JWT or bridged Korgan EdDSA JWT. For the complete endpoint catalog—including all 34 `/api/v1/*` routes (+ 8 operational/docs routes = 42 bridged Korgan routes) and `/api/korgan/*` admin endpoints—see [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
 | Method | Endpoint                          | Role Required | Description                                  |
 |--------|-----------------------------------|---------------|----------------------------------------------|
@@ -273,14 +273,18 @@ All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/a
 | GET    | `/api/processes`                  | Operator      | Running process list                         |
 | POST   | `/api/processes/kill`             | Operator      | Send SIGTERM or SIGKILL to a PID             |
 | GET    | `/api/services`                   | Viewer        | List systemd unit states                     |
-| POST   | `/api/services/{name}/{action}`   | Operator      | Manage service lifecycle                     |
-| GET    | `/api/docker/containers`          | Viewer        | List Docker containers and stats             |
-| POST   | `/api/docker/{id}/{action}`       | Operator      | Start, stop, restart, or remove a container  |
-| GET    | `/api/apps/templates`             | Viewer        | List App Store templates                     |
+| POST   | `/api/services/{name}`            | Operator      | Manage service lifecycle                     |
+| GET    | `/api/docker`                     | Viewer        | List Docker containers and stats             |
+| POST   | `/api/docker/{id}`                | Operator      | Start, stop, restart, or remove a container  |
+| GET    | `/api/apps`                       | Viewer        | List App Store templates                     |
 | GET    | `/api/apps/status`                | Viewer        | List installed app statuses (secret-free)    |
 | POST   | `/api/apps/install`               | Operator      | Deploy an App Store container stack          |
 | GET    | `/api/apps/{id}/credentials`      | Admin         | Retrieve credentials for a deployed app      |
-| POST   | `/api/apps/{id}/uninstall`        | Operator      | Uninstall an application stack and volumes   |
+| POST   | `/api/apps/{id}/uninstall`        | Admin         | Uninstall an application stack and volumes   |
+| GET    | `/api/sites`                      | Viewer        | List per-site Nginx + PHP-FPM runtimes       |
+| POST   | `/api/sites`                      | Operator      | Provision a new per-site runtime stack       |
+| GET    | `/api/ui/preferences`             | Viewer        | Read caller's UI navigation & widget layout  |
+| PUT    | `/api/ui/preferences`             | Viewer        | Save caller's UI navigation & widget layout  |
 | POST   | `/api/ssl/letsencrypt`            | Admin         | Queue Let's Encrypt (`http-01` or `dns-01`)  |
 | POST   | `/api/dns/plans`                  | Admin         | Preview a panel or mail DNS record plan      |
 | GET    | `/api/jobs/{id}/stream`           | Operator      | Server-Sent Events stream for background job |
@@ -302,7 +306,7 @@ All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/a
 - [docs/USER_AND_INTEGRATION_GUIDE.md](docs/USER_AND_INTEGRATION_GUIDE.md) — Deployment, CLI, environment variables, and IAM/SSL guide
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md) — Complete WADM, Korgan Admin, and Korgan `/api/v1/*` endpoint reference
 - [docs/GLOSSARY.md](docs/GLOSSARY.md) — Canonical domain and security terminology
-- [docs/adr/](docs/adr/) — Architecture Decision Records (`0001`–`0008`)
+- [docs/adr/](docs/adr/) — Architecture Decision Records (`0001`–`0009`)
 
 ---
 
@@ -311,7 +315,7 @@ All WADM control plane routes (except `/api/auth/login`, `/api/auth/status`, `/a
 To remove WADM from your server:
 
 ```bash
-sudo /usr/local/bin/wadm --uninstall 2>/dev/null || sudo bash scripts/uninstall.sh
+sudo bash scripts/uninstall.sh
 ```
 
 To completely purge all persistent configuration, databases, SSL certificates, and application data:

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (Approved direction; awaiting Phase 1 start)
+Accepted (Implemented — Phases 1–4 complete: `ContainerSiteDriver` + `HostFpmSiteDriver` + Customizable UI)
 
 ## Context
 

@@ -9,7 +9,7 @@
 ## 1. System Topology
 
 WADM compiles into a single native Linux binary (`wadm`) serving:
-1. **WADM Control Plane API (`/api/*`)** — Actix-Web 4 handlers for hardware telemetry, maintenance, package/service/firewall/Docker/database administration, filesystem explorer, Web TTY (`portable-pty` + `actix-ws`), cluster federation, out-of-process plugins, and native Rustls TLS/ACME.
+1. **WADM Control Plane API (`/api/*`)** — Actix-Web 4 handlers for hardware telemetry, maintenance, package/service/firewall/Docker/database administration, isolated per-site web hosting (`src/sites/`), per-user UI layout preferences (`/api/ui/preferences`), filesystem explorer, Web TTY (`portable-pty` + `actix-ws`), cluster federation, out-of-process plugins, and native Rustls TLS/ACME.
 2. **Embedded Korgan IAM Engine (`/api/v1/*`, `/health*`, `/metrics`, `/.well-known/jwks.json`, `/openapi.json`, `/api-docs/openapi.json`, `/docs`)** — Axum 0.8 router mounted in-process via `src/korgan/bridge.rs` (`tower::ServiceExt::oneshot`) before `.default_service(...)`.
 3. **WADM Korgan Admin/Ops API (`/api/korgan/*`)** — Admin-only endpoints (`status`, `bootstrap`, `audit/verify`, `audit-logs`, `users/{id}/unlock`) and CLI subcommands (`wadm korgan ...`).
 4. **Embedded React 19 SPA (`web/dist` via `rust-embed`) & Internal Reverse Proxy (`src/proxy/`)** — Serves panel UI with panel-only CSP headers and reverse-proxies deployed App Store services bound strictly to localhost/internal networks.
@@ -50,13 +50,14 @@ wadm/
 │   ├── jobs/                       # Asynchronous JobManager, JobDatabase, and SSE log broadcasting
 │   ├── plugins/                    # Out-of-process UDS JSON-RPC 2.0 plugin host & store
 │   ├── proxy/                      # Embedded asset server + reverse proxy
+│   ├── sites/                      # Per-site Nginx + PHP-FPM runtime orchestration, config validation & catalog
 │   └── ssl/                        # Rustls TLS, self-signed rcgen, Let's Encrypt instant-acme
 ├── tests/
 │   ├── korgan_admin_api.rs         # /api/korgan/* integration tests
 │   ├── korgan_bridge.rs            # 42-route bridge, cookies, EdDSA, RFC 9457 integration tests
 │   ├── korgan_cli.rs               # CLI lifecycle & concurrency integration tests
 │   ├── security_hardening.rs       # C1–C5, B2, B3, B11 HTTP security integration tests
-│   └── e2e_korgan/                 # 4-tier opaque-box E2E suite (236 tests)
+│   └── e2e_korgan/                 # 4-tier opaque-box E2E suite (245 tests)
 └── web/                            # React 19 / TypeScript / Vite 7 SPA
 ```
 
@@ -88,7 +89,7 @@ wadm/
 | Role | Permitted Surface | Explicitly Denied (`403 Forbidden`) |
 |---|---|---|
 | `Viewer` | Read-only system telemetry (`/api/stats`, `/api/system`, `/api/docker`, `/api/packages`, `/api/services`, `/api/cluster/nodes` list) | Filesystem (`/api/files/*`), server/audit/service logs (`/api/logs`, `/api/audit-logs`, `/api/services/*/logs`), OS users/groups/cron/hosts (`/api/system/{users,groups,cron,hosts}`), DB tables/data/backups/queries (`/api/db/*`), all mutations |
-| `Operator` | `Viewer` + service/container/package/maintenance operations, filesystem access (excluding the credential/secret denylist; confined to `WADM_FILE_ROOTS` when set), logs & audit read, DB table/backup inspection. **Root-equivalent in practice** (see ADR-0005) | Admin-only actions: user management (`/api/users/*`), terminal PTY (`/api/terminal/ws`), `/api/korgan/*`, cluster join-token/delete/job/command execution, SSL/TLS mutation, log clearing, plugin install/uninstall |
+| `Operator` | `Viewer` + service/container/site/maintenance operations, filesystem access (excluding the credential/secret denylist; confined to `WADM_FILE_ROOTS` when set), logs & audit read, DB read/backup-create operations. **Root-equivalent in practice** (see ADR-0005) | Admin-only actions: user management (`/api/users/*`), terminal PTY (`/api/terminal/ws`), `/api/korgan/*`, package mutations, firewall mutations, app uninstall/credentials, config updates, DB query/restore/delete, proxy route mutations, cluster join-token/delete/job/command execution, SSL/TLS mutation, log clearing, plugin install/uninstall |
 | `Admin` | Full supervisory control; exempt from `WADM_FILE_ROOTS` | Secret files in `/api/files/*` (`.wadm_jwt_secret`, `.korgan*`, `korgan.db*`, `/etc/shadow`, SSH private and host keys, Let's Encrypt/WireGuard keys, `~/.aws/credentials`, `~/.docker/config.json`, `~/.kube/config`, `~/.gnupg`, shell/DB history, ...) always return `400 Bad Request`, for every role |
 
 Public self-registration (`POST /api/v1/auth/register`) is **closed by default**; set `WADM_ALLOW_REGISTRATION=1` to open it (ADR-0006). OAuth sign-up is governed separately by enabling a provider.
@@ -107,4 +108,4 @@ All changes must pass before local commit:
 1. `SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings`
 2. `SQLX_OFFLINE=true cargo test --workspace --all-targets` (includes `korgan` unit/integration tests, `wadm` lib + `characterization_tests`, `korgan_admin_api`, `korgan_bridge`, `korgan_cli`, `security_hardening`)
 3. `cd web && npm run lint && npm run build`
-4. Full 4-tier E2E suite (`tests/e2e_korgan/run_e2e.sh`, 236 tests) on architectural/bridge/UI changes
+4. Full 4-tier E2E suite (`tests/e2e_korgan/run_e2e.sh`, 245 tests) on architectural/bridge/UI changes
