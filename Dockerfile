@@ -52,7 +52,7 @@ RUN touch src/main.rs src/lib.rs crates/korgan/src/main.rs crates/korgan/src/lib
 # Docker CLI + compose v2 plugin (static binaries) for App Store deployments
 FROM docker:28-cli AS docker-cli
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim AS runtime-base
 
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 
@@ -78,16 +78,11 @@ COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr
 
 WORKDIR /opt/wadm
 
-# Copy compiled binary (contains embedded frontend assets)
-COPY --from=backend-builder /app/target/release/wadm ./wadm
-
 # Configure runtime directories and permissions
 RUN mkdir -p /var/lib/wadm /run/wadm && \
     chown -R wadm:wadm /opt/wadm /var/lib/wadm /run/wadm
 
 VOLUME ["/var/lib/wadm"]
-
-USER wadm
 
 EXPOSE 8168
 
@@ -95,3 +90,26 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8168/api/health >/dev/null || exit 1
 
 ENTRYPOINT ["/opt/wadm/wadm"]
+
+# =============================================================================
+# Release image (CI): packages the binaries built by the release workflow from
+# release-bin/<arch>/wadm, so no Rust compilation runs under QEMU.
+#   docker buildx build --target release --platform linux/amd64,linux/arm64 .
+# =============================================================================
+FROM runtime-base AS release
+
+ARG TARGETARCH
+COPY release-bin/${TARGETARCH}/wadm ./wadm
+RUN chmod 0755 ./wadm
+
+USER wadm
+
+# =============================================================================
+# Default image: builds everything from source (`docker build .`, docker compose)
+# =============================================================================
+FROM runtime-base AS runtime
+
+# Compiled binary (contains embedded frontend assets)
+COPY --from=backend-builder /app/target/release/wadm ./wadm
+
+USER wadm

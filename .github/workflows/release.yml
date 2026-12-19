@@ -56,7 +56,7 @@ jobs:
       - name: Build backend binary
         env:
           TARGET: ${{ matrix.target }}
-        run: cross build --release --locked --target "$TARGET"
+        run: cross build --release --locked --target "$TARGET" --features vendored-openssl
 
       - name: Package release archive and checksum
         env:
@@ -74,15 +74,27 @@ jobs:
             echo "CHECKSUM_PATH=dist/${ARTIFACT_NAME}.tar.gz.sha256"
           } >> "$GITHUB_ENV"
 
+      - name: Upload binary for the container image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wadm-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/wadm
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload release assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          # Not marked as a pre-release: scripts/install.sh resolves /releases/latest,
+          # which never returns pre-releases.
           if gh release view "$REF_NAME" >/dev/null 2>&1; then
             gh release upload "$REF_NAME" "$ARCHIVE_PATH" "$CHECKSUM_PATH" --clobber
           else
-            gh release create "$REF_NAME" "$ARCHIVE_PATH" "$CHECKSUM_PATH" --title "$REF_NAME" --generate-notes
+            # Both matrix jobs may race to create the release; the loser uploads instead.
+            gh release create "$REF_NAME" "$ARCHIVE_PATH" "$CHECKSUM_PATH" --title "$REF_NAME" --generate-notes \
+              || gh release upload "$REF_NAME" "$ARCHIVE_PATH" "$CHECKSUM_PATH" --clobber
           fi
 
   build-docker:
@@ -100,6 +112,20 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      # The image reuses the release binaries instead of recompiling Rust under QEMU,
+      # which took ~2 h for arm64 and exceeds this job's timeout.
+      - name: Download amd64 binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wadm-x86_64-unknown-linux-gnu
+          path: release-bin/amd64
+
+      - name: Download arm64 binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wadm-aarch64-unknown-linux-gnu
+          path: release-bin/arm64
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -135,6 +161,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          target: release
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

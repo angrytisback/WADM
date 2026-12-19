@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Setup, user management (including `UserManagement` cleanup), system management and server-status UI strings are now English.
 
 ### Fixed
+- **Release pipeline:** release binaries build OpenSSL from source (`--features vendored-openssl`), so the `x86_64`/`aarch64` cross builds no longer fail on `openssl-sys` and carry no `libssl` dependency. The multi-arch container image now packages those release binaries (`Dockerfile` target `release`) instead of recompiling Rust under QEMU, and the two matrix jobs no longer race when creating the GitHub Release.
 - Agent no longer panics under the current-thread runtime; blocking work uses `spawn_blocking`.
 - App Store: failed deployments roll back routes/credentials/directories, ports are reserved under one lock, uninstall supports `force`.
 - Package/dependency installs refresh the package index first; cron endpoints use the real crontab with validation and proper errors.

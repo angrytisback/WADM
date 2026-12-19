@@ -74,3 +74,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 mutants.out*/
+
+# Release binaries staged for the container image (CI only)
+/release-bin/
